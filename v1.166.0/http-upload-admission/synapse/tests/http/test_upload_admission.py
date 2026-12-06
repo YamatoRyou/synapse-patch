@@ -9,9 +9,9 @@
 # License, or (at your option) any later version.
 #
 
-from twisted.internet.address import IPv6Address
 from unittest.mock import AsyncMock
 
+from twisted.internet.address import IPv6Address
 from twisted.internet.defer import Deferred
 from twisted.internet.error import ConnectionDone
 from twisted.internet.testing import MemoryReactor, StringTransport
@@ -19,8 +19,8 @@ from twisted.python.failure import Failure
 
 from synapse.app.homeserver import SynapseHomeServer
 from synapse.config.repository import MediaUploadLimit
-from synapse.server import HomeServer
 from synapse.http.site import StagedUploadFile
+from synapse.server import HomeServer
 from synapse.types import UserID, create_requester
 from synapse.util.clock import Clock
 
@@ -70,7 +70,7 @@ class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
         self.assertTrue(transport.disconnecting)
         self.assertTrue(transport.value().startswith(b"HTTP/1.1 401 "))
         request = protocol.requests[-1]
-        self.assertFalse(hasattr(request, "content"))
+        self._assert_no_staged_body(request)
 
     def test_expect_continue_is_not_sent_before_authentication(self) -> None:
         protocol, transport = self._send(
