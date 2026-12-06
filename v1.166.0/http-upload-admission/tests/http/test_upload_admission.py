@@ -253,6 +253,26 @@ hijack_auth = False
         self.assertIn(b"HTTP/1.1 200", transport.value())
         self.assertTrue(transport.disconnecting)
 
+    def test_zero_length_upload_does_not_stall_pipelined_request(self) -> None:
+        protocol, transport = self._connect()
+        protocol.dataReceived(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Authorization: Bearer "
+            + self.access_token.encode("ascii")
+            + b"\r\n"
+            b"Content-Type: text/plain\r\n"
+            b"Content-Length: 0\r\n"
+            b"\r\n"
+            b"GET /_matrix/client/versions HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"\r\n"
+        )
+        self.reactor.pump([0.01] * 100)
+
+        response = transport.value()
+        self.assertGreaterEqual(response.count(b"HTTP/1.1 200 "), 2)
+        self.assertTrue(transport.disconnecting)
+
     def test_body_buffered_with_headers_is_processed_after_admission(self) -> None:
         protocol, transport = self._connect()
         protocol.dataReceived(
