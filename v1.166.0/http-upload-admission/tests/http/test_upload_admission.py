@@ -119,6 +119,24 @@ class UploadAdmissionAcceptedHTTPTestCase(UploadAdmissionHTTPTestCase):
         self.user_id = self.register_user("upload-user", "password")
         self.access_token = self.login("upload-user", "password")
 
+    def test_zero_length_upload_completes_after_admission(self) -> None:
+        protocol, transport = self._connect()
+        protocol.dataReceived(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Authorization: Bearer "
+            + self.access_token.encode("ascii")
+            + b"\r\n"
+            b"Content-Type: text/plain\r\n"
+            b"Content-Length: 0\r\n"
+            b"\r\n"
+        )
+
+        self.reactor.pump([0.01] * 100)
+
+        self.assertIn(b"HTTP/1.1 200", transport.value())
+        self.assertTrue(transport.disconnecting)
+
     def test_expect_continue_is_sent_after_successful_admission(self) -> None:
         protocol, transport = self._connect()
         protocol.dataReceived(

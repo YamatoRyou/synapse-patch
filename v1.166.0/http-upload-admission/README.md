@@ -255,7 +255,7 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 - `InternalAuth` 将 token 查询抽取为共用实现；正式请求仍更新 token 使用时间，预检不会调用 `mark_access_token_as_used()`。opaque token 的有效期检查和 guest macaroon 验证保持原逻辑。
 - `MasDelegatedAuth` 的预检入口复用原 introspection、active、scope、用户名及设备检查。
 - `parse_query_args_for_upload_preflight()` 使用 Twisted 自身的 `parse_qs(query, 1)`，与 `Request.requestReceived()` 的 byte query parsing 保持一致。
-- 新增 `tests/api/test_auth_preflight.py`，覆盖身份解析分支、query token 冲突、query 参数解析、请求参数恢复和 InternalAuth token 使用状态。
+- 新增 `tests/api/test_auth_preflight.py`，覆盖身份解析分支、query token 冲突、query 参数解析、请求参数恢复和 InternalAuth token 使用状态。 新增 `tests/http/test_upload_admission.py`，覆盖缺少 token、缺少 Content-Length、chunked、超单文件上限、100-continue 时序和零长度请求的 wire-level 行为。
 
 认证预检 API 已由 `SynapseProtocol.allHeadersReceived()` 调用：目标上传请求在 headers 阶段暂停 parser 与 TCP transport，验证 Content-Length、认证身份、模块大小回调及异步 PUT 的目标媒体归属，并创建 reservation；准入成功后才进入 Twisted 原有 headers/body 流程。`Expect: 100-continue` 因而只会在准入后由 Twisted 发送。缺少 Content-Length、Transfer-Encoding、非支持 Expect、超单文件上限及超 quota 请求会在 body 接收前拒绝。
 
