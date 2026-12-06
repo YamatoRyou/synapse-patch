@@ -15,6 +15,7 @@ from twisted.internet.testing import MemoryReactor, StringTransport
 from synapse.app.homeserver import SynapseHomeServer
 from synapse.server import HomeServer
 from synapse.util.clock import Clock
+from synapse.config.repository import MediaUploadLimit
 
 from tests.unittest import HomeserverTestCase
 
@@ -197,6 +198,35 @@ class UploadAdmissionAcceptedHTTPTestCase(UploadAdmissionHTTPTestCase):
     def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
         self.user_id = self.register_user("upload-user", "password")
         self.access_token = self.login("upload-user", "password")
+
+    def test_quota_exceeded_is_rejected_before_body_storage(self) -> None:
+        self.hs.get_media_repository().default_media_upload_limits = [
+            MediaUploadLimit(max_bytes=3, time_period_ms=60 * 60 * 1000)
+        ]
+        protocol, transport = self._send(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Authorization: Bearer "
+            + self.access_token.encode("ascii")
+            + b"\r\n"
+            b"Content-Type: text/plain\r\n"
+            b"Content-Length: 4\r\n"
+            b"\r\n"
+            b"body"
+        )
+
+        response = transport.value()
+        self.assertTrue(transport.disconnecting)
+        self.assertTrue(response.startswith(b"HTTP/1.1 403 "))
+        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+        self.assertEqual(
+            self.get_success(
+                self.hs.get_datastores().main.get_media_uploaded_size_for_user(
+                    self.user_id, 60 * 60 * 1000
+                )
+            ),
+            0,
+        )
 
     def test_zero_length_upload_completes_after_admission(self) -> None:
         protocol, transport = self._connect()
