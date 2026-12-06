@@ -1261,6 +1261,7 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
         self, reservation_id: str, user_id: str, now_ms: int
     ) -> bool:
         """Release a reservation. Repeated release is idempotent."""
+
         def release_txn(txn: LoggingTransaction) -> bool:
             txn.execute(
                 """
