@@ -143,6 +143,59 @@ class MediaUploadReservationStoreTestCase(unittest.HomeserverTestCase):
         )
         self.assertCountEqual(results, [True, False])
 
+    def test_expired_reservations_are_released_and_pruned(self) -> None:
+        now_ms = self.clock.time_msec()
+        self.get_success(
+            self.store.db_pool.simple_insert(
+                "local_media_upload_reservations",
+                {
+                    "reservation_id": "expired-reservation",
+                    "user_id": self.user_id,
+                    "media_bytes": 50,
+                    "created_ts": now_ms - 10_000,
+                    "expires_ts": now_ms - 1,
+                    "state": "reserved",
+                },
+            )
+        )
+
+        expired_count = self.get_success(
+            self.store.expire_local_media_upload_reservations(now_ms, 1_000)
+        )
+        self.assertEqual(expired_count, 1)
+        state = self.get_success(
+            self.store.db_pool.simple_select_one_onecol(
+                "local_media_upload_reservations",
+                {"reservation_id": "expired-reservation"},
+                "state",
+            )
+        )
+        self.assertEqual(state, "released")
+
+        self.assertFalse(
+            self.get_success(
+                self.store.renew_local_media_upload_reservation(
+                    "expired-reservation",
+                    self.user_id,
+                    now_ms,
+                    now_ms + 60_000,
+                )
+            )
+        )
+
+        self.get_success(
+            self.store.expire_local_media_upload_reservations(now_ms + 2_000, 1_000)
+        )
+        row = self.get_success(
+            self.store.db_pool.simple_select_one(
+                "local_media_upload_reservations",
+                {"reservation_id": "expired-reservation"},
+                ("reservation_id",),
+                allow_none=True,
+            )
+        )
+        self.assertIsNone(row)
+
     def test_media_insert_and_reservation_commit_are_atomic(self) -> None:
         self.assertTrue(
             self._reserve("commit-success", 123, [])
