@@ -176,7 +176,7 @@ Reservation 生命周期至少需要区分：
 - 多组畸形 Content-Length、重复 Content-Length、Content-Length 与 Transfer-Encoding 冲突的真实 wire-level 测试；已测场景没有进入 Synapse 的 headers-complete/body 接收路径。
 - Synapse 1.166.0 的 SynapseProtocol、SynapseRequest、SynapseSite、InternalAuth、MAS auth 及媒体上传业务路径源码检查。
 
-上述结果属于机制验证和源码分析，不代表第二补丁已完成。第二补丁仍需完成 reservation 数据模型与 migration、跨 worker 原子事务、认证预检、拒绝响应、零长度请求、Expect 处理、pipeline 生命周期、上传业务结算以及完整回归测试。
+上述结果属于机制验证和源码分析，不代表第二补丁已完成。第二补丁的 reservation 数据模型、migration 和基础事务接口已加入竞技场；仍需完成认证预检、HTTP gate、拒绝响应、零长度请求、Expect 处理、pipeline 生命周期、上传业务接线、周期性清理调度以及完整回归测试。
 
 ## 5. 预期解决的问题
 
@@ -187,7 +187,7 @@ Reservation 生命周期至少需要区分：
 | body 接收之前 | 超额度请求仍可能发送并落盘大量 body；并发请求可能因陈旧用量同时通过 | HTTP 请求头阶段上传准入与 reservation |
 | body 接收期间 | 大文件请求体需要写入请求临时文件 | 大文件上传暂存优化 |
 | body 接收完成后 | 请求临时文件再完整复制到媒体仓库，增加 I/O 和尾延迟 | 同文件系统暂存 + `os.replace()` 原子移动 |
-| 多请求并发 | 单纯按已入库用量判断，不能覆盖尚未完成的并发上传 | 数据库持久化、原子 reservation（待实现） |
+| 多请求并发 | 单纯按已入库用量判断，不能覆盖尚未完成的并发上传 | 数据库持久化、原子 reservation（基础接口已实现，待接入 HTTP gate） |
 
 最终预期收益：
 
@@ -215,8 +215,10 @@ Reservation 生命周期至少需要区分：
 - `synapse/api/auth/base.py`
 - `synapse/api/auth/internal.py`
 - `synapse/api/auth/mas.py`
-- `synapse/storage/databases/main/media_repository.py)
-- `synapse/storage/schema/__init__.py`：schema version 96。\n- `synapse/storage/schema/main/delta/96/01_http_upload_admission.py`：创建 reservation 表。
+- `synapse/storage/databases/main/media_repository.py`
+- `synapse/storage/schema/__init__.py`：schema version 96。
+- `synapse/storage/schema/main/delta/96/01_http_upload_admission.py`：创建 reservation 表。
+- `tests/storage/test_media_upload_reservations.py`：reservation 存储层测试。
 - Site/HTTP server 依赖注入位置（优先利用现有 `SynapseSite` 构造时持有的 HomeServer 依赖，避免无必要地扩大改动）。
 
 这是一份待验证清单，不是已确认的最终文件列表。新增 migration 的编号必须从目标版本真实 schema 目录核实后确定，禁止猜测编号。是否需要独立 coordinator 模块，也应在确认职责边界后决定。
