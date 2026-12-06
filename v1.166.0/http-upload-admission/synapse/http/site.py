@@ -1108,20 +1108,20 @@ class SynapseProtocol(HTTPChannel):
             expires_ts=now_ms + UPLOAD_RESERVATION_TTL_MS,
         )
         if not accepted:
-            selected_limit = limits[0] if limits else None
+            selected_limit = None
             sent_bytes = 0
             for limit in limits:
                 used_bytes = await self.factory.store.get_media_uploaded_size_for_user(
                     user_id=user_id,
                     time_period_ms=limit.time_period_ms,
                 )
-                if selected_limit is None or (
-                    used_bytes + content_length > limit.max_bytes
-                ):
+                if selected_limit is None:
                     selected_limit = limit
                     sent_bytes = used_bytes
-                    if used_bytes + content_length > limit.max_bytes:
-                        break
+                if used_bytes + content_length > limit.max_bytes:
+                    selected_limit = limit
+                    sent_bytes = used_bytes
+                    break
 
             if selected_limit is not None:
                 await callbacks.on_media_upload_limit_exceeded(
@@ -1183,7 +1183,8 @@ class SynapseProtocol(HTTPChannel):
             self.loseConnection()
             return
 
-        self._schedule_upload_reservation_renewal(request, reservation_id, user_id)
+        if self._upload_admission_state == "GRANTED":
+            self._schedule_upload_reservation_renewal(request, reservation_id, user_id)
         self.factory.reactor.callLater(
             0, self._resume_after_upload_admission, request
         )
@@ -1211,10 +1212,7 @@ class SynapseProtocol(HTTPChannel):
         return None
 
     def _resume_after_upload_admission(self, request: SynapseRequest) -> None:
-        if (
-            self._upload_admission_closed
-            or self._upload_admission_request is not request
-        ):
+        if self._upload_admission_closed:
             return
 
         self.paused = False
@@ -1311,7 +1309,8 @@ class SynapseProtocol(HTTPChannel):
         renewed: bool,
     ) -> None:
         if (
-            self._upload_admission_state != "GRANTED"
+            self._upload_admission_closed
+            or self._upload_admission_state != "GRANTED"
             or self._upload_admission_request is not request
         ):
             return
@@ -1324,7 +1323,8 @@ class SynapseProtocol(HTTPChannel):
         self, request: SynapseRequest, failure: Failure
     ) -> None:
         if (
-            self._upload_admission_state != "GRANTED"
+            self._upload_admission_closed
+            or self._upload_admission_state != "GRANTED"
             or self._upload_admission_request is not request
         ):
             return None
@@ -1347,6 +1347,8 @@ class SynapseProtocol(HTTPChannel):
 
     def connectionLost(self, reason: Failure) -> None:  # type: ignore[override]
         self._upload_admission_closed = True
+        self._upload_admission_state = "CLOSED"
+        self._upload_admission_request = None
         self._cancel_upload_reservation_renewal()
         deferred = self._upload_admission_deferred
         self._upload_admission_deferred = None
