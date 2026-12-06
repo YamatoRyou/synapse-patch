@@ -127,13 +127,15 @@ class MediaUploadReservationStoreTestCase(unittest.HomeserverTestCase):
         results = self.get_success(
             defer.gatherResults(
                 [
-                    self.store.reserve_local_media_upload(
-                        reservation_id=f"concurrent-{index}",
-                        user_id=self.user_id,
-                        media_bytes=700,
-                        limits=limits,
-                        now_ms=now_ms,
-                        expires_ts=expires_ts,
+                    defer.ensureDeferred(
+                        self.store.reserve_local_media_upload(
+                            reservation_id=f"concurrent-{index}",
+                            user_id=self.user_id,
+                            media_bytes=700,
+                            limits=limits,
+                            now_ms=now_ms,
+                            expires_ts=expires_ts,
+                        )
                     )
                     for index in range(2)
                 ]
