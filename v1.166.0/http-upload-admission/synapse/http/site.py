@@ -677,6 +677,9 @@ class SynapseRequest(Request):
         """
         self.finish_time = time.time()
         Request.finish(self)
+        # Also cover requests which passed admission but did not reach an upload
+        # servlet (for example, a listener with a different resource tree).
+        self._release_media_upload_reservation_background()
         if self._opentracing_span:
             self._opentracing_span.log_kv({"event": "response sent"})
         if not self._is_processing:
