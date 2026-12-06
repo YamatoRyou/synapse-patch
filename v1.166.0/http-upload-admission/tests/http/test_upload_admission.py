@@ -10,7 +10,9 @@
 #
 
 from twisted.internet.address import IPv6Address
+from twisted.internet.error import ConnectionDone
 from twisted.internet.testing import MemoryReactor, StringTransport
+from twisted.python.failure import Failure
 
 from synapse.app.homeserver import SynapseHomeServer
 from synapse.config.repository import MediaUploadLimit
@@ -311,6 +313,44 @@ hijack_auth = False
         self.assertTrue(transport.disconnecting)
         self.assertTrue(transport.value().startswith(b"HTTP/1.1 401 "))
         self.assertFalse(hasattr(protocol.requests[-1], "content"))
+
+    def test_disconnect_before_body_completion_releases_reservation(self) -> None:
+        protocol, _transport = self._connect()
+        protocol.dataReceived(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Authorization: Bearer "
+            + self.access_token.encode("ascii")
+            + b"\r\n"
+            b"Content-Type: text/plain\r\n"
+            b"Content-Length: 4\r\n"
+            b"\r\n"
+        )
+        self.reactor.pump([0.01] * 100)
+
+        request = protocol.requests[-1]
+        reservation_id = request.media_upload_reservation_id
+        self.assertIsNotNone(reservation_id)
+        state = self.get_success(
+            self.hs.get_datastores().main.db_pool.simple_select_one_onecol(
+                "local_media_upload_reservations",
+                {"reservation_id": reservation_id},
+                "state",
+            )
+        )
+        self.assertEqual(state, "reserved")
+
+        protocol.connectionLost(Failure(ConnectionDone()))
+        self.reactor.pump([0.01] * 100)
+
+        state = self.get_success(
+            self.hs.get_datastores().main.db_pool.simple_select_one_onecol(
+                "local_media_upload_reservations",
+                {"reservation_id": reservation_id},
+                "state",
+            )
+        )
+        self.assertEqual(state, "released")
 
     def test_async_put_upload_is_admitted_and_committed(self) -> None:
         media_id = "a" * 24
