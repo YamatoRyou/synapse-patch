@@ -203,29 +203,24 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 
 ## 6. 预计涉及的源码与新增文件
 
-已确定需要合并的重叠文件：
+已加入竞技场的完整源码文件（均位于本补丁目录的 `synapse/` 子树）：
 
-- `synapse/http/site.py`
-- `synapse/media/media_repository.py`
-
-第一补丁已有文件：
-
-- `synapse/media/media_storage.py`
-
-第二补丁还需根据最终实现核实是否需要修改：
-
-- `synapse/api/auth/base.py`
-- `synapse/api/auth/internal.py`
-- `synapse/api/auth/mas.py`
-- `synapse/storage/databases/main/media_repository.py`
+- `synapse/http/site.py`：HTTP headers 阶段 gate、parser/transport 暂停与恢复、请求生命周期。
+- `synapse/api/auth/__init__.py`、`base.py`、`internal.py`、`mas.py`：完整认证模块副本及只读预检入口。
+- `synapse/rest/media/upload_resource.py`：POST/PUT 接入 reservation，结束时释放未提交 reservation。
+- `synapse/media/media_repository.py`：reservation 模式跳过旧用量快照检查，并把 reservation ID 传入媒体元数据写入。
+- `synapse/media/media_storage.py`：沿用第一补丁的大文件暂存实现；未从上游原版覆盖。
+- `synapse/storage/databases/main/media_repository.py`：reservation、续租、释放、过期清理及媒体元数据原子结算。
 - `synapse/storage/schema/__init__.py`：schema version 96。
-- `synapse/storage/schema/main/delta/96/01_http_upload_admission.py`：创建 reservation 表。
-- `tests/storage/test_media_upload_reservations.py`：8 项 reservation 存储层测试。
-- `tests/api/test_auth_preflight.py`：11 项认证预检测试。
-- `tests/http/test_upload_admission.py`：17 项 HTTP wire-level 准入测试，覆盖畸形/重复 Content-Length、Transfer-Encoding 冲突、Expect 时序、零长度、同一 dataReceived 缓冲区内的 body、query token 与 quota 拒绝。
-- Site/HTTP server 依赖注入位置（优先利用现有 `SynapseSite` 构造时持有的 HomeServer 依赖，避免无必要地扩大改动）。
+- `synapse/storage/schema/main/delta/96/01_http_upload_admission.py`：reservation 表与索引。
 
-这是一份待验证清单，不是已确认的最终文件列表。已核实 Synapse 1.166.0 的 schema version 为 95，故本补丁使用 96；后续 migration 编号仍必须依据目标版本真实 schema 目录确定，禁止猜测。是否需要独立 coordinator 模块，也应在确认职责边界后决定。
+测试文件：
+
+- `tests/api/test_auth_preflight.py`：11 项认证预检测试。
+- `tests/http/test_upload_admission.py`：17 项 HTTP wire-level 准入测试。
+- `tests/storage/test_media_upload_reservations.py`：8 项 reservation 存储层测试。
+
+目前合计 36 项测试已写入竞技场，但**尚未在 Synapse 1.166.0 完整源码树和目标 PostgreSQL 环境运行**。这些数字表示测试用例数量，不表示通过数量。后续验证还需要补充 PostgreSQL 并发测试、上传失败/断连生命周期测试及完整回归。
 
 ## 7. 安全、兼容性和失败处理要求
 
