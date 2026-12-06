@@ -95,7 +95,9 @@ class BaseAuth(ABC):
         Auth implementations with side effects in their regular token lookup must
         override this method. The default is suitable for read-only token lookups.
         """
-        return await self.get_user_by_access_token(token, allow_expired=False)  # type: ignore[attr-defined]
+        return await self.get_user_by_access_token(  # type: ignore[attr-defined]
+            token, allow_expired=False
+        )
 
     async def check_user_in_room(
         self,

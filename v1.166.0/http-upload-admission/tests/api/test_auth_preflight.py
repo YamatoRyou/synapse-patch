@@ -17,6 +17,8 @@ from twisted.trial import unittest
 
 from synapse.api.auth.base import BaseAuth
 from synapse.api.auth.internal import InternalAuth
+from synapse.api.auth.mas import MasDelegatedAuth
+from synapse.api.errors import InvalidClientTokenError
 from synapse.http.site import parse_query_args_for_upload_preflight
 
 
@@ -149,6 +151,70 @@ class TestUploadAuthPreflight(unittest.TestCase):
         self.assertEqual(requester.user.to_string(), "@alice:example.org")
         auth.store.get_user_by_access_token.assert_awaited_once_with("opaque-token")
         auth.store.mark_access_token_as_used.assert_not_awaited()
+
+    def test_internal_preflight_rejects_expired_token_without_marking_it(self):
+        auth = object.__new__(InternalAuth)
+        auth.store = Mock()
+        auth.store.get_user_by_access_token = AsyncMock(
+            return_value=SimpleNamespace(
+                valid_until_ms=999,
+                user_id="@alice:example.org",
+                token_id=19,
+                is_guest=False,
+                shadow_banned=False,
+                device_id="DEVICE",
+                token_owner="@alice:example.org",
+            )
+        )
+        auth.store.mark_access_token_as_used = AsyncMock()
+        auth.clock = Mock()
+        auth.clock.time_msec.return_value = 1000
+
+        deferred = ensureDeferred(
+            auth.get_user_by_access_token_for_upload_preflight("expired-token")
+        )
+        failure = self.failureResultOf(deferred)
+        self.assertIs(failure.type, InvalidClientTokenError)
+        auth.store.mark_access_token_as_used.assert_not_awaited()
+
+    def test_guest_macaroon_preflight_does_not_mark_token_used(self):
+        auth = object.__new__(InternalAuth)
+        auth.store = Mock()
+        auth.store.get_user_by_access_token = AsyncMock(return_value=None)
+        auth.store.get_user_by_id = AsyncMock(
+            return_value=SimpleNamespace(is_guest=True)
+        )
+        auth.store.mark_access_token_as_used = AsyncMock()
+        auth._macaroon_generator = Mock()
+        auth._macaroon_generator.verify_guest_token.return_value = (
+            "@guest:example.org"
+        )
+
+        requester = self.successResultOf(
+            ensureDeferred(
+                auth.get_user_by_access_token_for_upload_preflight("guest-token")
+            )
+        )
+
+        self.assertTrue(requester.is_guest)
+        self.assertEqual(requester.user.to_string(), "@guest:example.org")
+        auth.store.mark_access_token_as_used.assert_not_awaited()
+
+    def test_mas_preflight_uses_normal_introspection_path(self):
+        auth = object.__new__(MasDelegatedAuth)
+        requester = object()
+        auth.get_user_by_access_token = AsyncMock(return_value=requester)
+
+        result = self.successResultOf(
+            ensureDeferred(
+                auth.get_user_by_access_token_for_upload_preflight("mas-token")
+            )
+        )
+
+        self.assertIs(result, requester)
+        auth.get_user_by_access_token.assert_awaited_once_with(
+            token="mas-token", allow_expired=False
+        )
 
     def test_normal_internal_auth_still_marks_token_used(self):
         auth = object.__new__(InternalAuth)
