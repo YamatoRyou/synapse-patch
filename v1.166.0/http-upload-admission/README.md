@@ -156,6 +156,17 @@ Reservation 生命周期至少需要区分：
 
 ## 4. 当前实验验证记录与边界
 
+截至 2026-12-06，第二补丁的数据库阶段已加入以下实现（尚待目标环境测试）：
+
+- `SCHEMA_VERSION` 从 95 提升到 96，`SCHEMA_COMPAT_VERSION` 保持 84。
+- 新增 `local_media_upload_reservations` 表及用户/状态/到期索引。
+- 新增 reservation 创建、续租、释放、过期清理接口。
+- PostgreSQL 使用 `users` 用户行 `FOR UPDATE`；SQLite 先执行针对用户行的 no-op `UPDATE` 取得写锁，再读取额度和写入 reservation。
+- 新媒体登记或现有媒体更新可选择在同一事务内结算 reservation；实际 `media_length` 必须与预留字节数一致，且 reservation 尚未过期，否则整个媒体元数据事务回滚。
+- 额度计算包含统计窗口内已登记媒体与有效 reservation；不使用 `media_id` 是否存在作为结算依据，避免占位记录和更新旧媒体造成提前释放。
+
+这部分尚未通过 Synapse 完整单元测试或 PostgreSQL 并发测试，不能视为已验收。
+
 目前已完成的底层验证包括：
 
 - parser-only 暂停与恢复实验。
@@ -204,7 +215,7 @@ Reservation 生命周期至少需要区分：
 - `synapse/api/auth/internal.py`
 - `synapse/api/auth/mas.py`
 - `synapse/storage/databases/main/media_repository.py)
-- Synapse 数据库 schema delta migration 文件。
+- `synapse/storage/schema/__init__.py`：schema version 96。\n- `synapse/storage/schema/main/delta/96/01_http_upload_admission.py`：创建 reservation 表。
 - Site/HTTP server 依赖注入位置（优先利用现有 `SynapseSite` 构造时持有的 HomeServer 依赖，避免无必要地扩大改动）。
 
 这是一份待验证清单，不是已确认的最终文件列表。新增 migration 的编号必须从目标版本真实 schema 目录核实后确定，禁止猜测编号。是否需要独立 coordinator 模块，也应在确认职责边界后决定。
