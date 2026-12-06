@@ -676,6 +676,13 @@ class SynapseRequest(Request):
         logging.
         """
         self.finish_time = time.time()
+        # Keep the protocol-level reservation lease alive through media storage
+        # and database settlement. Stop renewing only when request processing ends.
+        upload_request_finished = getattr(
+            self._channel, "_upload_request_finished", None
+        )
+        if upload_request_finished is not None:
+            upload_request_finished(self)
         # Also cover requests which passed admission but did not reach an upload
         # servlet (for example, a listener with a different resource tree).
         self._release_media_upload_reservation_background()
@@ -1220,7 +1227,10 @@ class SynapseProtocol(HTTPChannel):
             self.loseConnection()
             return
 
-        if self._upload_admission_state == "GRANTED":
+        if (
+            self._upload_admission_state in ("GRANTED", "BODY_COMPLETE")
+            and self._upload_admission_request is request
+        ):
             self._schedule_upload_reservation_renewal(request, reservation_id, user_id)
         self.factory.reactor.callLater(
             0, self._resume_after_upload_admission, request
@@ -1249,7 +1259,11 @@ class SynapseProtocol(HTTPChannel):
         return None
 
     def _resume_after_upload_admission(self, request: SynapseRequest) -> None:
-        if self._upload_admission_closed:
+        if (
+            self._upload_admission_closed
+            or self._upload_admission_request is not request
+            or self._upload_admission_state not in ("GRANTED", "BODY_COMPLETE")
+        ):
             return
 
         self.paused = False
@@ -1264,16 +1278,23 @@ class SynapseProtocol(HTTPChannel):
             # Defensive guard for the zero-length request path.
             return
 
-        if self._upload_admission_state in ("GRANTED", "BODY_COMPLETE"):
+        if self._upload_admission_state == "GRANTED":
+            # The request body is complete, but media storage and the atomic
+            # metadata/reservation commit have not necessarily completed yet.
             self._upload_admission_state = "BODY_COMPLETE"
-            self._cancel_upload_reservation_renewal()
-            self._upload_reservation_id = None
-            self._upload_reservation_user_id = None
 
         super().allContentReceived()
-        if self._upload_admission_state == "BODY_COMPLETE":
-            self._upload_admission_state = None
-            self._upload_admission_request = None
+
+    def _upload_request_finished(self, request: SynapseRequest) -> None:
+        """Stop the reservation lease when the admitted request is fully handled."""
+        if self._upload_admission_request is not request:
+            return
+
+        self._cancel_upload_reservation_renewal()
+        self._upload_admission_state = None
+        self._upload_admission_request = None
+        self._upload_reservation_id = None
+        self._upload_reservation_user_id = None
 
     def _release_upload_reservation_background(
         self, reservation_id: str, user_id: str
@@ -1315,7 +1336,7 @@ class SynapseProtocol(HTTPChannel):
     ) -> None:
         if (
             self._upload_admission_closed
-            or self._upload_admission_state != "GRANTED"
+            or self._upload_admission_state not in ("GRANTED", "BODY_COMPLETE")
             or self._upload_admission_request is not request
         ):
             return
@@ -1347,7 +1368,7 @@ class SynapseProtocol(HTTPChannel):
     ) -> None:
         if (
             self._upload_admission_closed
-            or self._upload_admission_state != "GRANTED"
+            or self._upload_admission_state not in ("GRANTED", "BODY_COMPLETE")
             or self._upload_admission_request is not request
         ):
             return
@@ -1361,7 +1382,7 @@ class SynapseProtocol(HTTPChannel):
     ) -> None:
         if (
             self._upload_admission_closed
-            or self._upload_admission_state != "GRANTED"
+            or self._upload_admission_state not in ("GRANTED", "BODY_COMPLETE")
             or self._upload_admission_request is not request
         ):
             return None
