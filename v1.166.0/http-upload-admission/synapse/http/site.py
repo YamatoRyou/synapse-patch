@@ -1283,8 +1283,11 @@ class SynapseProtocol(HTTPChannel):
             self.transport.resumeProducing()
 
     def allContentReceived(self) -> None:
-        if self._upload_admission_state == "PENDING":
-            # Defensive guard for the zero-length request path.
+        if self._upload_admission_state in ("PENDING", "REJECTED", "CLOSED"):
+            # Twisted calls allContentReceived() immediately for a request with
+            # no Content-Length (treated as zero length), even if admission
+            # failed synchronously inside allHeadersReceived(). Never dispatch
+            # a request whose admission was rejected or whose connection closed.
             return
 
         if self._upload_admission_state == "GRANTED":

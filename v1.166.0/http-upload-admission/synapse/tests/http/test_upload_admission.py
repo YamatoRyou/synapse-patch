@@ -10,6 +10,8 @@
 #
 
 from twisted.internet.address import IPv6Address
+from unittest.mock import AsyncMock
+
 from twisted.internet.defer import Deferred
 from twisted.internet.error import ConnectionDone
 from twisted.internet.testing import MemoryReactor, StringTransport
@@ -18,7 +20,8 @@ from twisted.python.failure import Failure
 from synapse.app.homeserver import SynapseHomeServer
 from synapse.config.repository import MediaUploadLimit
 from synapse.server import HomeServer
-from synapse.types import UserID
+from synapse.http.site import StagedUploadFile
+from synapse.types import UserID, create_requester
 from synapse.util.clock import Clock
 
 from tests.unittest import HomeserverTestCase
@@ -43,6 +46,13 @@ class _UploadAdmissionTestCaseBase(HomeserverTestCase):
         protocol, transport = self._connect()
         protocol.dataReceived(wire)
         return protocol, transport
+
+    def _assert_no_staged_body(self, request) -> None:
+        # Twisted creates a default content file for every Request, so checking
+        # hasattr(request, "content") does not tell us whether upload staging
+        # was enabled or whether body bytes were stored.
+        self.assertNotIsInstance(request.content, StagedUploadFile)
+        self.assertEqual(request.content.tell(), 0)
 
 
 class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
@@ -75,7 +85,7 @@ class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
         self.assertTrue(transport.disconnecting)
         self.assertNotIn(b"100 Continue", response)
         self.assertTrue(response.startswith(b"HTTP/1.1 401 "))
-        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+        self._assert_no_staged_body(protocol.requests[-1])
 
     def test_missing_content_length_is_rejected_before_authentication(self) -> None:
         protocol, transport = self._send(
@@ -87,7 +97,7 @@ class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
         response = transport.value()
         self.assertTrue(transport.disconnecting)
         self.assertTrue(response.startswith(b"HTTP/1.1 411 "))
-        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+        self._assert_no_staged_body(protocol.requests[-1])
 
     def test_chunked_upload_is_rejected_before_body_storage(self) -> None:
         protocol, transport = self._send(
@@ -100,7 +110,7 @@ class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
         response = transport.value()
         self.assertTrue(transport.disconnecting)
         self.assertTrue(response.startswith(b"HTTP/1.1 400 "))
-        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+        self._assert_no_staged_body(protocol.requests[-1])
 
     def test_duplicate_content_length_is_rejected_before_body_storage(self) -> None:
         protocol, transport = self._send(
@@ -114,7 +124,7 @@ class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
 
         self.assertTrue(transport.disconnecting)
         self.assertTrue(transport.value().startswith(b"HTTP/1.1 400 "))
-        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+        self._assert_no_staged_body(protocol.requests[-1])
 
     def test_invalid_content_length_is_rejected_before_body_storage(self) -> None:
         protocol, transport = self._send(
@@ -126,7 +136,7 @@ class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
 
         self.assertTrue(transport.disconnecting)
         self.assertTrue(transport.value().startswith(b"HTTP/1.1 400 "))
-        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+        self._assert_no_staged_body(protocol.requests[-1])
 
     def test_signed_content_length_is_rejected_before_body_storage(self) -> None:
         protocol, transport = self._send(
@@ -139,7 +149,7 @@ class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
 
         self.assertTrue(transport.disconnecting)
         self.assertTrue(transport.value().startswith(b"HTTP/1.1 400 "))
-        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+        self._assert_no_staged_body(protocol.requests[-1])
 
     def test_negative_content_length_is_rejected_before_body_storage(self) -> None:
         protocol, transport = self._send(
@@ -151,7 +161,7 @@ class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
 
         self.assertTrue(transport.disconnecting)
         self.assertTrue(transport.value().startswith(b"HTTP/1.1 400 "))
-        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+        self._assert_no_staged_body(protocol.requests[-1])
 
     def test_comma_separated_content_length_is_rejected(self) -> None:
         protocol, transport = self._send(
@@ -163,7 +173,7 @@ class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
 
         self.assertTrue(transport.disconnecting)
         self.assertTrue(transport.value().startswith(b"HTTP/1.1 400 "))
-        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+        self._assert_no_staged_body(protocol.requests[-1])
 
     def test_content_length_with_transfer_encoding_is_rejected(self) -> None:
         protocol, transport = self._send(
@@ -176,7 +186,7 @@ class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
 
         self.assertTrue(transport.disconnecting)
         self.assertTrue(transport.value().startswith(b"HTTP/1.1 400 "))
-        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+        self._assert_no_staged_body(protocol.requests[-1])
 
     def test_unsupported_expect_is_rejected_before_body_storage(self) -> None:
         protocol, transport = self._send(
@@ -191,7 +201,7 @@ class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
         self.assertTrue(transport.disconnecting)
         self.assertTrue(response.startswith(b"HTTP/1.1 417 "))
         self.assertNotIn(b"100 Continue", response)
-        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+        self._assert_no_staged_body(protocol.requests[-1])
 
 
     def test_single_file_limit_is_checked_before_authentication(self) -> None:
@@ -207,7 +217,7 @@ class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
         response = transport.value()
         self.assertTrue(transport.disconnecting)
         self.assertTrue(response.startswith(b"HTTP/1.1 413 "))
-        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+        self._assert_no_staged_body(protocol.requests[-1])
 
 class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
     """An authenticated request is resumed only after the admission succeeds."""
@@ -215,8 +225,25 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
     hijack_auth = False
 
     def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
-        self.user_id = self.register_user("upload-user", "password")
-        self.access_token = self.login("upload-user", "password")
+        # MAS owns registration and login in the target deployment, and the
+        # public Synapse registration endpoint is intentionally unavailable.
+        # Create only the local database identity needed by media storage, then
+        # stub the token-resolution boundary with a MAS-introspected requester.
+        self.user_id = f"@upload-user:{hs.hostname}"
+        self.get_success(
+            hs.get_datastores().main.register_user(
+                user_id=self.user_id,
+                create_profile_with_displayname="upload-user",
+                approved=True,
+            )
+        )
+        self.access_token = "test-mas-access-token"
+        self.requester = create_requester(UserID.from_string(self.user_id))
+        auth = hs.get_auth()
+        auth.get_user_by_access_token_for_upload_preflight = AsyncMock(
+            return_value=self.requester
+        )
+        auth.get_user_by_req = AsyncMock(return_value=self.requester)
 
     def test_quota_exceeded_is_rejected_before_body_storage(self) -> None:
         self.hs.get_media_repository().default_media_upload_limits = [
@@ -238,7 +265,7 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
         response = transport.value()
         self.assertTrue(transport.disconnecting)
         self.assertTrue(response.startswith(b"HTTP/1.1 403 "))
-        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+        self._assert_no_staged_body(protocol.requests[-1])
         self.assertEqual(
             self.get_success(
                 self.hs.get_datastores().main.get_media_uploaded_size_for_user(
@@ -346,7 +373,7 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
 
         self.assertTrue(transport.disconnecting)
         self.assertTrue(transport.value().startswith(b"HTTP/1.1 401 "))
-        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+        self._assert_no_staged_body(protocol.requests[-1])
 
     def test_disconnect_before_body_completion_releases_reservation(self) -> None:
         protocol, _transport = self._connect()
@@ -491,7 +518,7 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
 
         self.assertTrue(transport.disconnecting)
         self.assertTrue(transport.value().startswith(b"HTTP/1.1 404 "))
-        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+        self._assert_no_staged_body(protocol.requests[-1])
 
     def test_async_put_for_unknown_media_id_is_rejected_before_body(self) -> None:
         protocol, transport = self._send(
@@ -510,7 +537,7 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
 
         self.assertTrue(transport.disconnecting)
         self.assertTrue(transport.value().startswith(b"HTTP/1.1 404 "))
-        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+        self._assert_no_staged_body(protocol.requests[-1])
 
     def test_expect_continue_is_sent_after_successful_admission(self) -> None:
         protocol, transport = self._connect()
