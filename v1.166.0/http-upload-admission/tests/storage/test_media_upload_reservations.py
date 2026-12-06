@@ -119,6 +119,26 @@ class MediaUploadReservationStoreTestCase(unittest.HomeserverTestCase):
             )
         )
 
+        self.get_success(
+            self.store.db_pool.simple_insert(
+                "local_media_repository",
+                {
+                    "media_id": "older-media",
+                    "user_id": self.user_id,
+                    "created_ts": now_ms - 120_000,
+                    "media_length": 400,
+                },
+            )
+        )
+        # The short window has room, but the longer window is exceeded.
+        self.assertFalse(
+            self._reserve(
+                "long-window-limit",
+                200,
+                [(1_000, 60_000), (500, 86_400_000)],
+            )
+        )
+
     def test_concurrent_reservations_cannot_oversubscribe_quota(self) -> None:
         now_ms = self.clock.time_msec()
         expires_ts = now_ms + 60_000
