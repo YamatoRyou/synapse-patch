@@ -220,7 +220,9 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 - `synapse/storage/databases/main/media_repository.py`
 - `synapse/storage/schema/__init__.py`：schema version 96。
 - `synapse/storage/schema/main/delta/96/01_http_upload_admission.py`：创建 reservation 表。
-- `tests/storage/test_media_upload_reservations.py`：reservation 存储层测试。
+- `tests/storage/test_media_upload_reservations.py`：8 项 reservation 存储层测试。
+- `tests/api/test_auth_preflight.py`：11 项认证预检测试。
+- `tests/http/test_upload_admission.py`：17 项 HTTP wire-level 准入测试，覆盖畸形/重复 Content-Length、Transfer-Encoding 冲突、Expect 时序、零长度、同一 dataReceived 缓冲区内的 body、query token 与 quota 拒绝。
 - Site/HTTP server 依赖注入位置（优先利用现有 `SynapseSite` 构造时持有的 HomeServer 依赖，避免无必要地扩大改动）。
 
 这是一份待验证清单，不是已确认的最终文件列表。已核实 Synapse 1.166.0 的 schema version 为 95，故本补丁使用 96；后续 migration 编号仍必须依据目标版本真实 schema 目录确定，禁止猜测。是否需要独立 coordinator 模块，也应在确认职责边界后决定。
@@ -255,7 +257,7 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 - `InternalAuth` 将 token 查询抽取为共用实现；正式请求仍更新 token 使用时间，预检不会调用 `mark_access_token_as_used()`。opaque token 的有效期检查和 guest macaroon 验证保持原逻辑。
 - `MasDelegatedAuth` 的预检入口复用原 introspection、active、scope、用户名及设备检查。
 - `parse_query_args_for_upload_preflight()` 使用 Twisted 自身的 `parse_qs(query, 1)`，与 `Request.requestReceived()` 的 byte query parsing 保持一致。
-- 新增 `tests/api/test_auth_preflight.py`，覆盖身份解析分支、query token 冲突、query 参数解析、请求参数恢复和 InternalAuth token 使用状态。 新增 `tests/http/test_upload_admission.py`，覆盖缺少 token、缺少 Content-Length、chunked、超单文件上限、100-continue 时序和零长度请求的 wire-level 行为。
+- 新增 `tests/api/test_auth_preflight.py`（11 项）、`tests/http/test_upload_admission.py`（17 项）及 `tests/storage/test_media_upload_reservations.py`（8 项）。测试代码均已加入竞技场，尚未运行。
 
 认证预检 API 已由 `SynapseProtocol.allHeadersReceived()` 调用：目标上传请求在 headers 阶段暂停 parser 与 TCP transport，验证 Content-Length、认证身份、模块大小回调及异步 PUT 的目标媒体归属，并创建 reservation；准入成功后才进入 Twisted 原有 headers/body 流程。`Expect: 100-continue` 因而只会在准入后由 Twisted 发送。缺少 Content-Length、Transfer-Encoding、非支持 Expect、超单文件上限及超 quota 请求会在 body 接收前拒绝。
 
