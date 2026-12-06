@@ -1259,11 +1259,11 @@ class SynapseProtocol(HTTPChannel):
         return None
 
     def _resume_after_upload_admission(self, request: SynapseRequest) -> None:
-        if (
-            self._upload_admission_closed
-            or self._upload_admission_request is not request
-            or self._upload_admission_state not in ("GRANTED", "BODY_COMPLETE")
-        ):
+        # The request may finish synchronously while processing a zero-length body,
+        # which clears the reservation state before this scheduled parser resume.
+        # The parser is still paused for this admission, so resume based on the
+        # connection/parser state rather than the request's reservation state.
+        if self._upload_admission_closed or not self.paused:
             return
 
         self.paused = False
