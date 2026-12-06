@@ -164,7 +164,7 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 - 新增 `local_media_upload_reservations` 表及用户/状态/到期索引。
 - 新增 reservation 创建、续租、释放、过期清理接口；创建时支持同时检查 Synapse 的全部 `media_upload_limits` 时间窗口，空限制列表仍持久化 reservation。`MediaRepository` 已接入每 5 分钟一次的过期清理调度。
 - PostgreSQL 使用 `users` 用户行 `FOR UPDATE`；SQLite 先执行针对用户行的 no-op `UPDATE` 取得写锁，再读取额度和写入 reservation。
-- 新媒体登记或现有媒体更新可选择在同一事务内结算 reservation；实际 `media_length` 必须与预留字节数一致，且 reservation 尚未过期，否则整个媒体元数据事务回滚。
+- 新媒体登记或现有媒体更新可选择在同一事务内结算 reservation；实际 `media_length` 必须与预留字节数一致，且 reservation 尚未过期，否则整个媒体元数据事务回滚。异步 PUT 填充预留 media ID 时同步刷新 `created_ts`，使上传完成后的媒体进入正确的滚动配额窗口。
 - 额度计算对每个时间窗口分别统计已登记媒体，并将所有仍有效的 reservation 计入每个窗口（即使上传跨过窗口起点）；不使用 `media_id` 是否存在作为结算依据，避免长上传、占位记录和更新旧媒体造成提前释放。
 - 新增 `synapse/tests/storage/test_media_upload_reservations.py`，覆盖多窗口额度、跨窗口长上传 reservation、并发 reservation、续租/释放、过期清理及媒体登记原子结算；目前尚未在 Synapse 完整测试环境执行。
 

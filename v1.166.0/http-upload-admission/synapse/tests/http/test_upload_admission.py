@@ -130,10 +130,10 @@ class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
 
     def test_signed_content_length_is_rejected_before_body_storage(self) -> None:
         protocol, transport = self._send(
-            b"POST /_matrix/media/v3/upload HTTP/1.1\\r\\n"
-            b"Connection: close\\r\\n"
-            b"Content-Length: +4\\r\\n"
-            b"\\r\\n"
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Content-Length: +4\r\n"
+            b"\r\n"
             b"body"
         )
 
