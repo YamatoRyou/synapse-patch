@@ -199,7 +199,7 @@ class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
 class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
     """An authenticated request is resumed only after the admission succeeds."""
 
-hijack_auth = False
+    hijack_auth = False
 
     def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
         self.user_id = self.register_user("upload-user", "password")

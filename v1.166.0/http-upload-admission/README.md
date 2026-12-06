@@ -166,7 +166,7 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 - PostgreSQL 使用 `users` 用户行 `FOR UPDATE`；SQLite 先执行针对用户行的 no-op `UPDATE` 取得写锁，再读取额度和写入 reservation。
 - 新媒体登记或现有媒体更新可选择在同一事务内结算 reservation；实际 `media_length` 必须与预留字节数一致，且 reservation 尚未过期，否则整个媒体元数据事务回滚。
 - 额度计算对每个时间窗口分别统计已登记媒体，并将所有仍有效的 reservation 计入每个窗口（即使上传跨过窗口起点）；不使用 `media_id` 是否存在作为结算依据，避免长上传、占位记录和更新旧媒体造成提前释放。
-- 新增 `tests/storage/test_media_upload_reservations.py`，覆盖多窗口额度、跨窗口长上传 reservation、并发 reservation、续租/释放、过期清理及媒体登记原子结算；目前尚未在 Synapse 完整测试环境执行。
+- 新增 `synapse/tests/storage/test_media_upload_reservations.py`，覆盖多窗口额度、跨窗口长上传 reservation、并发 reservation、续租/释放、过期清理及媒体登记原子结算；目前尚未在 Synapse 完整测试环境执行。
 
 这部分尚未通过 Synapse 完整单元测试或 PostgreSQL 并发测试，不能视为已验收。
 
@@ -216,9 +216,9 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 
 测试文件：
 
-- `tests/api/test_auth_preflight.py`：11 项认证预检测试。
-- `tests/http/test_upload_admission.py`：23 项 HTTP wire-level 准入测试。
-- `tests/storage/test_media_upload_reservations.py`：8 项 reservation 存储层测试。
+- `synapse/tests/api/test_auth_preflight.py`：11 项认证预检测试。
+- `synapse/tests/http/test_upload_admission.py`：23 项 HTTP wire-level 准入测试。
+- `synapse/tests/storage/test_media_upload_reservations.py`：8 项 reservation 存储层测试。
 
 目前合计 42 项测试已写入竞技场，但**尚未在 Synapse 1.166.0 完整源码树和目标 PostgreSQL 环境运行**。这些数字表示测试用例数量，不表示通过数量。后续验证还需要补充 PostgreSQL 并发测试、上传失败/断连生命周期测试及完整回归。
 
@@ -252,7 +252,7 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 - `InternalAuth` 将 token 查询抽取为共用实现；正式请求仍更新 token 使用时间，预检不会调用 `mark_access_token_as_used()`。opaque token 的有效期检查和 guest macaroon 验证保持原逻辑。
 - `MasDelegatedAuth` 的预检入口复用原 introspection、active、scope、用户名及设备检查。
 - `parse_query_args_for_upload_preflight()` 使用 Twisted 自身的 `parse_qs(query, 1)`，与 `Request.requestReceived()` 的 byte query parsing 保持一致。
-- 新增 `tests/api/test_auth_preflight.py`（11 项）、`tests/http/test_upload_admission.py`（23 项）及 `tests/storage/test_media_upload_reservations.py`（8 项）。测试代码均已加入竞技场，尚未运行。
+- 新增 `synapse/tests/api/test_auth_preflight.py`（11 项）、`synapse/tests/http/test_upload_admission.py`（23 项）及 `synapse/tests/storage/test_media_upload_reservations.py`（8 项）。测试代码均已加入竞技场，尚未运行。
 
 认证预检 API 已由 `SynapseProtocol.allHeadersReceived()` 调用：目标上传请求在 headers 阶段暂停 parser 与 TCP transport，验证 Content-Length、认证身份、模块大小回调及异步 PUT 的目标媒体归属，并创建 reservation；准入成功后才进入 Twisted 原有 headers/body 流程。`Expect: 100-continue` 因而只会在准入后由 Twisted 发送。缺少 Content-Length、Transfer-Encoding、非支持 Expect、超单文件上限及超 quota 请求会在 body 接收前拒绝。
 
