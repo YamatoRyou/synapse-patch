@@ -70,8 +70,11 @@ class BaseUploadServlet(RestServlet):
                 code=413,
                 errcode=Codes.TOO_LARGE,
             )
-        if not await self._media_repository_callbacks.is_user_allowed_to_upload_media_of_size(
-            user_id, content_length
+        if (
+            not request.media_upload_size_preflight_checked
+            and not await self._media_repository_callbacks.is_user_allowed_to_upload_media_of_size(
+                user_id, content_length
+            )
         ):
             raise SynapseError(
                 msg="Upload request body is too large",

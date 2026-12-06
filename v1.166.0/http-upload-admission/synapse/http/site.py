@@ -195,6 +195,7 @@ class SynapseRequest(Request):
         self._staged_upload_directory: str | None = None
         self.media_upload_reservation_id: str | None = None
         self.media_upload_reservation_user_id: str | None = None
+        self.media_upload_size_preflight_checked = False
         self.request_id_header = request_id_header
         self.synapse_site = site
         self.reactor = site.reactor
@@ -1090,6 +1091,34 @@ class SynapseProtocol(HTTPChannel):
 
         media_repository = self.factory.media_repository
         callbacks = media_repository.media_repository_callbacks
+
+        if self._command == b"PUT":
+            path = self._path.split(b"?", 1)[0]
+            path_parts = path.split(b"/")
+            if len(path_parts) != 7:
+                raise SynapseError(404, "Invalid async upload path")
+            try:
+                server_name = path_parts[5].decode("ascii")
+                media_id = path_parts[6].decode("ascii")
+            except UnicodeDecodeError:
+                raise SynapseError(400, "Invalid async upload path")
+            if server_name != media_repository.server_name:
+                raise SynapseError(
+                    404,
+                    "Non-local server name specified",
+                    errcode=Codes.NOT_FOUND,
+                )
+            await media_repository.verify_can_upload(media_id, requester.user)
+
+        if not await callbacks.is_user_allowed_to_upload_media_of_size(
+            user_id, content_length
+        ):
+            raise SynapseError(
+                413,
+                "Upload request body is too large",
+                errcode=Codes.TOO_LARGE,
+            )
+
         limits = await callbacks.get_media_upload_limits_for_user(user_id)
         if limits is None:
             limits = media_repository.default_media_upload_limits
@@ -1167,6 +1196,7 @@ class SynapseProtocol(HTTPChannel):
 
         request.media_upload_reservation_id = reservation_id
         request.media_upload_reservation_user_id = user_id
+        request.media_upload_size_preflight_checked = True
         request.enable_staged_upload(self.factory.media_store_directory)
         self._upload_reservation_id = reservation_id
         self._upload_reservation_user_id = user_id

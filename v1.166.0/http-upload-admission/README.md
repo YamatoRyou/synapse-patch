@@ -257,6 +257,6 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 - `parse_query_args_for_upload_preflight()` 使用 Twisted 自身的 `parse_qs(query, 1)`，与 `Request.requestReceived()` 的 byte query parsing 保持一致。
 - 新增 `tests/api/test_auth_preflight.py`，覆盖身份解析分支、query token 冲突、query 参数解析、请求参数恢复和 InternalAuth token 使用状态。
 
-认证预检 API 已由 `SynapseProtocol.allHeadersReceived()` 调用：目标上传请求在 headers 阶段暂停 parser 与 TCP transport，验证 Content-Length、认证身份并创建 reservation；准入成功后才进入 Twisted 原有 headers/body 流程。`Expect: 100-continue` 因而只会在准入后由 Twisted 发送。缺少 Content-Length、Transfer-Encoding、非支持 Expect、超单文件上限及超 quota 请求会在 body 接收前拒绝。
+认证预检 API 已由 `SynapseProtocol.allHeadersReceived()` 调用：目标上传请求在 headers 阶段暂停 parser 与 TCP transport，验证 Content-Length、认证身份、模块大小回调及异步 PUT 的目标媒体归属，并创建 reservation；准入成功后才进入 Twisted 原有 headers/body 流程。`Expect: 100-continue` 因而只会在准入后由 Twisted 发送。缺少 Content-Length、Transfer-Encoding、非支持 Expect、超单文件上限及超 quota 请求会在 body 接收前拒绝。
 
 reservation 已传递到 POST/PUT 上传业务层，并在 `store_local_media` / `update_local_media` 的媒体元数据事务中原子结算；采用 reservation 的上传跳过原有只读用量检查，避免并发请求在前一个 reservation 结算后被重复计算。请求失败或在 body 接收前断开时会释放，上传期间每 5 分钟续租，后台每 5 分钟清理过期 reservation。以上代码刚加入竞技场，尚未在 Synapse 完整测试环境执行，不能标记为通过或生产可用。
