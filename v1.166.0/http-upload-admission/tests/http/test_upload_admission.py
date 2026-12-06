@@ -107,3 +107,48 @@ class UploadAdmissionHTTPTestCase(HomeserverTestCase):
         self.assertTrue(transport.disconnecting)
         self.assertTrue(response.startswith(b"HTTP/1.1 413 "))
         self.assertFalse(hasattr(protocol.requests[-1], "content"))
+
+
+
+class UploadAdmissionAcceptedHTTPTestCase(UploadAdmissionHTTPTestCase):
+    """An authenticated request is resumed only after the admission succeeds."""
+
+    hijack_auth = False
+
+    def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
+        self.user_id = self.register_user("upload-user", "password")
+        self.access_token = self.login("upload-user", "password")
+
+    def test_expect_continue_is_sent_after_successful_admission(self) -> None:
+        protocol, transport = self._connect()
+        protocol.dataReceived(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\\r\\n"
+            b"Connection: close\\r\\n"
+            b"Expect: 100-continue\\r\\n"
+            b"Authorization: Bearer "
+            + self.access_token.encode("ascii")
+            + b"\\r\\n"
+            b"Content-Type: text/plain\\r\\n"
+            b"Content-Length: 4\\r\\n"
+            b"\\r\\n"
+        )
+
+        # Let the header-only authentication and reservation Deferreds complete.
+        self.reactor.pump([0.01] * 100)
+        self.assertIn(b"HTTP/1.1 100 Continue", transport.value())
+        self.assertFalse(transport.disconnecting)
+
+        protocol.dataReceived(b"body")
+        self.reactor.pump([0.01] * 100)
+
+        response = transport.value()
+        self.assertIn(b"HTTP/1.1 200", response)
+        self.assertTrue(transport.disconnecting)
+        self.assertEqual(
+            self.get_success(
+                self.hs.get_datastores().main.get_media_uploaded_size_for_user(
+                    self.user_id, 60 * 60 * 1000
+                )
+            ),
+            4,
+        )
