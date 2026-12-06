@@ -20,8 +20,9 @@ from synapse.util.clock import Clock
 from tests.unittest import HomeserverTestCase
 
 
-class UploadAdmissionHTTPTestCase(HomeserverTestCase):
-    """Wire-level checks that rejected uploads never reach request-body storage."""
+class _UploadAdmissionTestCaseBase(HomeserverTestCase):
+    """Shared homeserver and wire helpers for upload admission tests."""
+
 
     def make_homeserver(self, reactor: MemoryReactor, clock: Clock) -> HomeServer:
         return self.setup_test_homeserver(homeserver_to_use=SynapseHomeServer)
@@ -39,6 +40,10 @@ class UploadAdmissionHTTPTestCase(HomeserverTestCase):
         protocol, transport = self._connect()
         protocol.dataReceived(wire)
         return protocol, transport
+
+ 
+class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
+    """Wire-level checks that rejected uploads never reach request-body storage."""
 
     def test_missing_token_is_rejected_before_body_storage(self) -> None:
         protocol, transport = self._send(
@@ -189,11 +194,10 @@ class UploadAdmissionHTTPTestCase(HomeserverTestCase):
         self.assertFalse(hasattr(protocol.requests[-1], "content"))
 
 
-
-class UploadAdmissionAcceptedHTTPTestCase(UploadAdmissionHTTPTestCase):
+class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
     """An authenticated request is resumed only after the admission succeeds."""
 
-    hijack_auth = False
+hijack_auth = False
 
     def prepare(self, reactor: MemoryReactor, clock: Clock, hs: HomeServer) -> None:
         self.user_id = self.register_user("upload-user", "password")
