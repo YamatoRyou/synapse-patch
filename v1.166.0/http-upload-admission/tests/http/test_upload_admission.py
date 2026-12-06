@@ -108,17 +108,40 @@ class UploadAdmissionHTTPTestCase(HomeserverTestCase):
         self.assertFalse(hasattr(protocol.requests[-1], "content"))
 
     def test_invalid_content_length_is_rejected_before_body_storage(self) -> None:
-        for value in (b"four", b"-1", b"1, 1"):
-            with self.subTest(value=value):
-                protocol, transport = self._send(
-                    b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
-                    b"Connection: close\r\n"
-                    b"Content-Length: " + value + b"\r\n\r\n"
-                )
+        protocol, transport = self._send(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Content-Length: four\r\n"
+            b"\r\n"
+        )
 
-                self.assertTrue(transport.disconnecting)
-                self.assertTrue(transport.value().startswith(b"HTTP/1.1 400 "))
-                self.assertFalse(hasattr(protocol.requests[-1], "content"))
+        self.assertTrue(transport.disconnecting)
+        self.assertTrue(transport.value().startswith(b"HTTP/1.1 400 "))
+        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+
+    def test_negative_content_length_is_rejected_before_body_storage(self) -> None:
+        protocol, transport = self._send(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Content-Length: -1\r\n"
+            b"\r\n"
+        )
+
+        self.assertTrue(transport.disconnecting)
+        self.assertTrue(transport.value().startswith(b"HTTP/1.1 400 "))
+        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+
+    def test_comma_separated_content_length_is_rejected(self) -> None:
+        protocol, transport = self._send(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Content-Length: 1, 1\r\n"
+            b"\r\n"
+        )
+
+        self.assertTrue(transport.disconnecting)
+        self.assertTrue(transport.value().startswith(b"HTTP/1.1 400 "))
+        self.assertFalse(hasattr(protocol.requests[-1], "content"))
 
     def test_content_length_with_transfer_encoding_is_rejected(self) -> None:
         protocol, transport = self._send(
