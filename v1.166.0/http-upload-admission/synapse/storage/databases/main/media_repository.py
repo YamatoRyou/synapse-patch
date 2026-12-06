@@ -1332,8 +1332,9 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
                 AND user_id = ?
                 AND media_bytes = ?
                 AND state = 'reserved'
+                AND expires_ts > ?
             """,
-            (media_id, now_ms, reservation_id, user_id, media_length),
+            (media_id, now_ms, reservation_id, user_id, media_length, now_ms),
         )
         if txn.rowcount == 1:
             return
