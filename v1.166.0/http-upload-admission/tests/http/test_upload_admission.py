@@ -122,15 +122,15 @@ class UploadAdmissionAcceptedHTTPTestCase(UploadAdmissionHTTPTestCase):
     def test_expect_continue_is_sent_after_successful_admission(self) -> None:
         protocol, transport = self._connect()
         protocol.dataReceived(
-            b"POST /_matrix/media/v3/upload HTTP/1.1\\r\\n"
-            b"Connection: close\\r\\n"
-            b"Expect: 100-continue\\r\\n"
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Expect: 100-continue\r\n"
             b"Authorization: Bearer "
             + self.access_token.encode("ascii")
-            + b"\\r\\n"
-            b"Content-Type: text/plain\\r\\n"
-            b"Content-Length: 4\\r\\n"
-            b"\\r\\n"
+            + b"\r\n"
+            b"Content-Type: text/plain\r\n"
+            b"Content-Length: 4\r\n"
+            b"\r\n"
         )
 
         # Let the header-only authentication and reservation Deferreds complete.
