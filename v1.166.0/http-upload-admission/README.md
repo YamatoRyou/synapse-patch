@@ -166,7 +166,7 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 - PostgreSQL 使用 `users` 用户行 `FOR UPDATE`；SQLite 先执行针对用户行的 no-op `UPDATE` 取得写锁，再读取额度和写入 reservation。
 - 新媒体登记或现有媒体更新可选择在同一事务内结算 reservation；实际 `media_length` 必须与预留字节数一致，且 reservation 尚未过期，否则整个媒体元数据事务回滚。异步 PUT 填充预留 media ID 时同步刷新 `created_ts`，使上传完成后的媒体进入正确的滚动配额窗口。
 - 额度计算对每个时间窗口分别统计已登记媒体，并将所有仍有效的 reservation 计入每个窗口（即使上传跨过窗口起点）；不使用 `media_id` 是否存在作为结算依据，避免长上传、占位记录和更新旧媒体造成提前释放。
-- 新增 `synapse/tests/storage/test_media_upload_reservations.py`，覆盖多窗口额度、跨窗口长上传 reservation、并发 reservation、续租/释放、过期清理及媒体登记原子结算；目前尚未在 Synapse 完整测试环境执行。
+- 新增 `synapse/tests/storage/test_media_upload_reservations.py`，覆盖多窗口额度、跨窗口长上传 reservation、并发 reservation、续租/释放、过期清理及媒体登记原子结算；已纳入 Trial 测试；目标 PostgreSQL 并发验证仍未执行。
 
 这部分尚未通过 Synapse 完整单元测试或 PostgreSQL 并发测试，不能视为已验收。
 
@@ -217,10 +217,10 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 测试文件：
 
 - `synapse/tests/api/test_auth_preflight.py`：11 项认证预检测试。
-- `synapse/tests/http/test_upload_admission.py`：22 项 HTTP wire-level 准入测试。
+- `synapse/tests/http/test_upload_admission.py`：24 项 HTTP wire-level 准入测试。
 - `synapse/tests/storage/test_media_upload_reservations.py`：8 项 reservation 存储层测试。
 
-目前合计 41 项测试已写入竞技场，但**尚未在 Synapse 1.166.0 完整源码树和目标 PostgreSQL 环境运行**。这些数字表示测试用例数量，不表示通过数量。后续验证还需要补充 PostgreSQL 并发测试、上传失败/断连生命周期测试及完整回归。
+目前合计 43 项测试已写入竞技场。上一轮临时合并树 Trial 运行结果为 43 tests：19 successes、11 failures、13 errors。随后已修复同步拒绝后仍进入零长度请求分派、HTTP 测试夹具依赖公开注册/登录、Twisted `Request.content` 断言不正确，以及 reservation 清理调度间隔类型错误。**这些修正后的当前版本尚待重新运行**；目标 PostgreSQL 并发验证也尚未执行。测试数量不代表通过数量。
 
 在完整 Synapse 1.166.0 源码根目录叠加本补丁后，可集中运行这三组测试（当前测试 harness 默认使用 Synapse 测试数据库；这不替代目标 PostgreSQL 并发验证）：
 
@@ -261,8 +261,8 @@ python -m twisted.trial \\
 - `InternalAuth` 将 token 查询抽取为共用实现；正式请求仍更新 token 使用时间，预检不会调用 `mark_access_token_as_used()`。opaque token 的有效期检查和 guest macaroon 验证保持原逻辑。
 - `MasDelegatedAuth` 的预检入口复用原 introspection、active、scope、用户名及设备检查。
 - `parse_query_args_for_upload_preflight()` 使用 Twisted 自身的 `parse_qs(query, 1)`，与 `Request.requestReceived()` 的 byte query parsing 保持一致。
-- 新增 `synapse/tests/api/test_auth_preflight.py`（11 项）、`synapse/tests/http/test_upload_admission.py`（22 项）及 `synapse/tests/storage/test_media_upload_reservations.py`（8 项）。测试代码均已加入竞技场，尚未运行。
+- 新增 `synapse/tests/api/test_auth_preflight.py`（11 项）、`synapse/tests/http/test_upload_admission.py`（24 项）及 `synapse/tests/storage/test_media_upload_reservations.py`（8 项），合计 43 项。上一轮 Trial 的结果及当前修正后的待复测状态见上文。
 
 认证预检 API 已由 `SynapseProtocol.allHeadersReceived()` 调用：目标上传请求在 headers 阶段暂停 parser 与 TCP transport，验证 Content-Length、认证身份、模块大小回调及异步 PUT 的目标媒体归属，并创建 reservation；准入成功后才进入 Twisted 原有 headers/body 流程。`Expect: 100-continue` 因而只会在准入后由 Twisted 发送。缺少 Content-Length、Transfer-Encoding、非支持 Expect、超单文件上限及超 quota 请求会在 body 接收前拒绝。
 
-reservation 已传递到 POST/PUT 上传业务层，并在 `store_local_media` / `update_local_media` 的媒体元数据事务中原子结算；采用 reservation 的上传跳过原有只读用量检查，避免并发请求在前一个 reservation 结算后被重复计算。请求失败或在 body 接收前断开时会释放，上传 body 接收期间及媒体存储/数据库结算期间均每 5 分钟续租，直到请求处理结束；后台每 5 分钟清理过期 reservation。以上代码刚加入竞技场，尚未在 Synapse 完整测试环境执行，不能标记为通过或生产可用。
+reservation 已传递到 POST/PUT 上传业务层，并在 `store_local_media` / `update_local_media` 的媒体元数据事务中原子结算；采用 reservation 的上传跳过原有只读用量检查，避免并发请求在前一个 reservation 结算后被重复计算。请求失败或在 body 接收前断开时会释放，上传 body 接收期间及媒体存储/数据库结算期间均每 5 分钟续租，直到请求处理结束；后台每 5 分钟清理过期 reservation。以上代码已在临时合并树执行过上一轮 Trial，但当时未通过；当前修正版本尚未重新运行。目标 PostgreSQL 并发、故障注入和完整回归仍未验收，因此不能标记为通过或生产可用。
