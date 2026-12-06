@@ -10,8 +10,8 @@
 #
 
 from twisted.internet.address import IPv6Address
-from twisted.internet.error import ConnectionDone
 from twisted.internet.defer import Deferred
+from twisted.internet.error import ConnectionDone
 from twisted.internet.testing import MemoryReactor, StringTransport
 from twisted.python.failure import Failure
 
