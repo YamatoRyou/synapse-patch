@@ -85,7 +85,7 @@ class TestUploadAuthPreflight(unittest.TestCase):
         self.assertIs(result, requester)
         self.assertEqual(auth.resolved_token, "appservice-token")
         self.assertIsNone(request.args)
-        self.assertFalse(hasattr(request, "requester"))
+        self.assertNotIn("requester", request.__dict__)
 
     def test_falls_back_to_read_only_user_token_lookup(self):
         auth = _PreflightAuth()

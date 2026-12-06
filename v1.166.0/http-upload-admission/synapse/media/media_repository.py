@@ -206,7 +206,7 @@ class MediaRepository:
         )
 
         self.clock.looping_call(
-            self._start_expire_media_upload_reservations, 5 * 60 * 1000
+            self._start_expire_media_upload_reservations, Duration(minutes=5)
         )
 
         self.media_repository_callbacks = hs.get_module_api_callbacks().media_repository
