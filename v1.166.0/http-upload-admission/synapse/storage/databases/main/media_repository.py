@@ -510,7 +510,8 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
             columns = ", ".join(values)
             placeholders = ", ".join("?" for _ in values)
             txn.execute(
-                f"INSERT INTO local_media_repository ({columns}) VALUES ({placeholders})",
+                f"INSERT INTO local_media_repository ({columns}) "
+                f"VALUES ({placeholders})",
                 tuple(values.values()),
             )
             self._commit_local_media_upload_reservation_txn(
