@@ -160,10 +160,11 @@ Reservation 生命周期至少需要区分：
 
 - `SCHEMA_VERSION` 从 95 提升到 96，`SCHEMA_COMPAT_VERSION` 保持 84。
 - 新增 `local_media_upload_reservations` 表及用户/状态/到期索引。
-- 新增 reservation 创建、续租、释放、过期清理接口；创建时支持同时检查 Synapse 的全部 `media_upload_limits` 时间窗口，空限制列表仍持久化 reservation。
+- 新增 reservation 创建、续租、释放、过期清理接口；创建时支持同时检查 Synapse 的全部 `media_upload_limits` 时间窗口，空限制列表仍持久化 reservation。过期清理 API 已提供，但尚未接入周期性后台调度。
 - PostgreSQL 使用 `users` 用户行 `FOR UPDATE`；SQLite 先执行针对用户行的 no-op `UPDATE` 取得写锁，再读取额度和写入 reservation。
 - 新媒体登记或现有媒体更新可选择在同一事务内结算 reservation；实际 `media_length` 必须与预留字节数一致，且 reservation 尚未过期，否则整个媒体元数据事务回滚。
 - 额度计算对每个时间窗口分别统计已登记媒体与有效 reservation；不使用 `media_id` 是否存在作为结算依据，避免占位记录和更新旧媒体造成提前释放。
+- 新增 `tests/storage/test_media_upload_reservations.py`，覆盖多窗口额度、并发 reservation、续租/释放、过期清理及媒体登记原子结算；目前尚未在 Synapse 完整测试环境执行。
 
 这部分尚未通过 Synapse 完整单元测试或 PostgreSQL 并发测试，不能视为已验收。
 
