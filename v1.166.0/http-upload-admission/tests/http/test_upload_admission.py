@@ -1,0 +1,109 @@
+#
+# This file is licensed under the Affero General Public License (AGPL) version 3.
+#
+# Copyright 2026 The Synapse Patch Project contributors
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as
+# published by the Free Software Foundation, either version 3 of the
+# License, or (at your option) any later version.
+#
+
+from twisted.internet.address import IPv6Address
+from twisted.internet.testing import MemoryReactor, StringTransport
+
+from synapse.app.homeserver import SynapseHomeServer
+from synapse.server import HomeServer
+from synapse.util.clock import Clock
+
+from tests.unittest import HomeserverTestCase
+
+
+class UploadAdmissionHTTPTestCase(HomeserverTestCase):
+    """Wire-level checks that rejected uploads never reach request-body storage."""
+
+    def make_homeserver(self, reactor: MemoryReactor, clock: Clock) -> HomeServer:
+        return self.setup_test_homeserver(homeserver_to_use=SynapseHomeServer)
+
+    def _connect(self):
+        self.hs.start_listening()
+        _port, factory, _backlog, _interface = self.reactor.tcpServers[0]
+        protocol = factory.buildProtocol(IPv6Address("TCP", "::1", 2345))
+        assert protocol is not None
+        transport = StringTransport()
+        protocol.makeConnection(transport)
+        return protocol, transport
+
+    def _send(self, wire: bytes):
+        protocol, transport = self._connect()
+        protocol.dataReceived(wire)
+        return protocol, transport
+
+    def test_missing_token_is_rejected_before_body_storage(self) -> None:
+        protocol, transport = self._send(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Content-Length: 4\r\n"
+            b"\r\n"
+            b"body"
+        )
+
+        self.assertTrue(transport.disconnecting)
+        self.assertTrue(transport.value().startswith(b"HTTP/1.1 401 "))
+        request = protocol.requests[-1]
+        self.assertFalse(hasattr(request, "content"))
+
+    def test_expect_continue_is_not_sent_before_authentication(self) -> None:
+        protocol, transport = self._send(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Expect: 100-continue\r\n"
+            b"Content-Length: 4\r\n"
+            b"\r\n"
+        )
+
+        response = transport.value()
+        self.assertTrue(transport.disconnecting)
+        self.assertNotIn(b"100 Continue", response)
+        self.assertTrue(response.startswith(b"HTTP/1.1 401 "))
+        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+
+    def test_missing_content_length_is_rejected_before_authentication(self) -> None:
+        protocol, transport = self._send(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"\r\n"
+        )
+
+        response = transport.value()
+        self.assertTrue(transport.disconnecting)
+        self.assertTrue(response.startswith(b"HTTP/1.1 411 "))
+        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+
+    def test_chunked_upload_is_rejected_before_body_storage(self) -> None:
+        protocol, transport = self._send(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Transfer-Encoding: chunked\r\n"
+            b"\r\n"
+        )
+
+        response = transport.value()
+        self.assertTrue(transport.disconnecting)
+        self.assertTrue(response.startswith(b"HTTP/1.1 400 "))
+        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+
+    def test_single_file_limit_is_checked_before_authentication(self) -> None:
+        too_large = self.hs.config.media.max_upload_size + 1
+        protocol, transport = self._send(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Content-Length: "
+            + str(too_large).encode("ascii")
+            + b"\r\n\r\n"
+        )
+
+        response = transport.value()
+        self.assertTrue(transport.disconnecting)
+        self.assertTrue(response.startswith(b"HTTP/1.1 413 "))
+        self.assertFalse(hasattr(protocol.requests[-1], "content"))
