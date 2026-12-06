@@ -23,7 +23,6 @@ from tests.unittest import HomeserverTestCase
 class _UploadAdmissionTestCaseBase(HomeserverTestCase):
     """Shared homeserver and wire helpers for upload admission tests."""
 
-
     def make_homeserver(self, reactor: MemoryReactor, clock: Clock) -> HomeServer:
         return self.setup_test_homeserver(homeserver_to_use=SynapseHomeServer)
 
@@ -41,7 +40,7 @@ class _UploadAdmissionTestCaseBase(HomeserverTestCase):
         protocol.dataReceived(wire)
         return protocol, transport
 
- 
+
 class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
     """Wire-level checks that rejected uploads never reach request-body storage."""
 
@@ -192,7 +191,6 @@ class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
         self.assertTrue(transport.disconnecting)
         self.assertTrue(response.startswith(b"HTTP/1.1 413 "))
         self.assertFalse(hasattr(protocol.requests[-1], "content"))
-
 
 class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
     """An authenticated request is resumed only after the admission succeeds."""
