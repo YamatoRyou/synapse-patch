@@ -13,9 +13,9 @@ from twisted.internet.address import IPv6Address
 from twisted.internet.testing import MemoryReactor, StringTransport
 
 from synapse.app.homeserver import SynapseHomeServer
+from synapse.config.repository import MediaUploadLimit
 from synapse.server import HomeServer
 from synapse.util.clock import Clock
-from synapse.config.repository import MediaUploadLimit
 
 from tests.unittest import HomeserverTestCase
 
@@ -215,6 +215,7 @@ class UploadAdmissionAcceptedHTTPTestCase(UploadAdmissionHTTPTestCase):
             b"body"
         )
 
+        self.reactor.pump([0.01] * 100)
         response = transport.value()
         self.assertTrue(transport.disconnecting)
         self.assertTrue(response.startswith(b"HTTP/1.1 403 "))
