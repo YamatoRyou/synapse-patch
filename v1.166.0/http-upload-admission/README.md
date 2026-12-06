@@ -189,7 +189,7 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 | body 接收之前 | 超额度请求仍可能发送并落盘大量 body；并发请求可能因陈旧用量同时通过 | HTTP 请求头阶段上传准入与 reservation |
 | body 接收期间 | 大文件请求体需要写入请求临时文件 | 大文件上传暂存优化 |
 | body 接收完成后 | 请求临时文件再完整复制到媒体仓库，增加 I/O 和尾延迟 | 同文件系统暂存 + `os.replace()` 原子移动 |
-| 多请求并发 | 单纯按已入库用量判断，不能覆盖尚未完成的并发上传 | 数据库持久化、原子 reservation（基础接口已实现，待接入 HTTP gate） |
+| 多请求并发 | 单纯按已入库用量判断，不能覆盖尚未完成的并发上传 | 数据库持久化、原子 reservation（已接入 HTTP gate，待测试） |
 
 最终预期收益：
 
@@ -246,7 +246,7 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 5. 未经明确授权，不修改生产 Synapse 容器中的源码，也不把未验证实现发布为正式补丁。
 6. 只有在第二补丁实现、迁移、并发、生命周期和回归测试完成后，才能将本 README 中“待实现/设计目标”更新为“已实现/已验证”。
 
-## 认证预检层（已加入竞技场，尚未接入 HTTP gate）
+## 认证预检层与 HTTP gate（已加入竞技场，尚待目标环境测试）
 
 截至本次提交，已在 `synapse/api/auth/` 下加入完整 Synapse 1.166.0 认证模块副本，并增加上传预检入口：
 
@@ -259,4 +259,4 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 
 认证预检 API 已由 `SynapseProtocol.allHeadersReceived()` 调用：目标上传请求在 headers 阶段暂停 parser 与 TCP transport，验证 Content-Length、认证身份并创建 reservation；准入成功后才进入 Twisted 原有 headers/body 流程。`Expect: 100-continue` 因而只会在准入后由 Twisted 发送。缺少 Content-Length、Transfer-Encoding、非支持 Expect、超单文件上限及超 quota 请求会在 body 接收前拒绝。
 
-reservation 已传递到 POST/PUT 上传业务层，并在 `store_local_media` / `update_local_media` 的媒体元数据事务中原子结算；请求失败或在 body 接收前断开时会释放，上传期间每 5 分钟续租，后台每 5 分钟清理过期 reservation。以上代码刚加入竞技场，尚未在 Synapse 完整测试环境执行，不能标记为通过或生产可用。
+reservation 已传递到 POST/PUT 上传业务层，并在 `store_local_media` / `update_local_media` 的媒体元数据事务中原子结算；采用 reservation 的上传跳过原有只读用量检查，避免并发请求在前一个 reservation 结算后被重复计算。请求失败或在 body 接收前断开时会释放，上传期间每 5 分钟续租，后台每 5 分钟清理过期 reservation。以上代码刚加入竞技场，尚未在 Synapse 完整测试环境执行，不能标记为通过或生产可用。

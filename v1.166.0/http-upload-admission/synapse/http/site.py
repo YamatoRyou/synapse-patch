@@ -1176,6 +1176,10 @@ class SynapseProtocol(HTTPChannel):
         try:
             # Twisted sends 100 Continue from here, but only after admission.
             super().allHeadersReceived()
+            # Twisted's lineReceived() already called allContentReceived() for a
+            # zero-length request. That call was held while admission was pending.
+            if self.length == 0:
+                self.allContentReceived()
         except Exception:
             logger.exception("Failed to initialize admitted upload request")
             request._release_media_upload_reservation_background()
@@ -1368,17 +1372,6 @@ class SynapseProtocol(HTTPChannel):
         """
         super().connectionMade()
         self.factory.addConnection(self)
-
-    def connectionLost(self, reason: Failure) -> None:  # type: ignore[override]
-        """
-        Called when the connection is shut down.
-
-        Clear any circular references here, and any external references to this
-        Protocol. The connection has been closed. In our case, we need to remove the
-        connection from the factory's connection list, when it's lost.
-        """
-        super().connectionLost(reason)
-        self.factory.removeConnection(self)
 
     def requestFactory(self, http_channel: HTTPChannel, queued: bool) -> SynapseRequest:  # type: ignore[override]
         """
