@@ -394,7 +394,7 @@ hijack_auth = False
         self.reactor.advance(5 * 60)
         self.reactor.advance(0.1)
         new_expiry = self.get_success(
-            self.hs.get_datastores().main.db_pool.simple_select_onecol(
+            self.hs.get_datastores().main.db_pool.simple_select_one_onecol(
                 "local_media_upload_reservations",
                 {"reservation_id": reservation_id},
                 "expires_ts",
