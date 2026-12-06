@@ -95,11 +95,11 @@ class UploadAdmissionHTTPTestCase(HomeserverTestCase):
 
     def test_duplicate_content_length_is_rejected_before_body_storage(self) -> None:
         protocol, transport = self._send(
-            b"POST /_matrix/media/v3/upload HTTP/1.1\\r\\n"
-            b"Connection: close\\r\\n"
-            b"Content-Length: 4\\r\\n"
-            b"Content-Length: 4\\r\\n"
-            b"\\r\\n"
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Content-Length: 4\r\n"
+            b"Content-Length: 4\r\n"
+            b"\r\n"
             b"body"
         )
 
@@ -111,9 +111,9 @@ class UploadAdmissionHTTPTestCase(HomeserverTestCase):
         for value in (b"four", b"-1", b"1, 1"):
             with self.subTest(value=value):
                 protocol, transport = self._send(
-                    b"POST /_matrix/media/v3/upload HTTP/1.1\\r\\n"
-                    b"Connection: close\\r\\n"
-                    b"Content-Length: " + value + b"\\r\\n\\r\\n"
+                    b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+                    b"Connection: close\r\n"
+                    b"Content-Length: " + value + b"\r\n\r\n"
                 )
 
                 self.assertTrue(transport.disconnecting)
@@ -122,11 +122,11 @@ class UploadAdmissionHTTPTestCase(HomeserverTestCase):
 
     def test_content_length_with_transfer_encoding_is_rejected(self) -> None:
         protocol, transport = self._send(
-            b"POST /_matrix/media/v3/upload HTTP/1.1\\r\\n"
-            b"Connection: close\\r\\n"
-            b"Content-Length: 4\\r\\n"
-            b"Transfer-Encoding: chunked\\r\\n"
-            b"\\r\\n"
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Content-Length: 4\r\n"
+            b"Transfer-Encoding: chunked\r\n"
+            b"\r\n"
         )
 
         self.assertTrue(transport.disconnecting)
@@ -135,11 +135,11 @@ class UploadAdmissionHTTPTestCase(HomeserverTestCase):
 
     def test_unsupported_expect_is_rejected_before_body_storage(self) -> None:
         protocol, transport = self._send(
-            b"POST /_matrix/media/v3/upload HTTP/1.1\\r\\n"
-            b"Connection: close\\r\\n"
-            b"Expect: 100-continue, something-else\\r\\n"
-            b"Content-Length: 4\\r\\n"
-            b"\\r\\n"
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Expect: 100-continue, something-else\r\n"
+            b"Content-Length: 4\r\n"
+            b"\r\n"
         )
 
         response = transport.value()
@@ -196,14 +196,14 @@ class UploadAdmissionAcceptedHTTPTestCase(UploadAdmissionHTTPTestCase):
     def test_body_buffered_with_headers_is_processed_after_admission(self) -> None:
         protocol, transport = self._connect()
         protocol.dataReceived(
-            b"POST /_matrix/media/v3/upload HTTP/1.1\\r\\n"
-            b"Connection: close\\r\\n"
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
             b"Authorization: Bearer "
             + self.access_token.encode("ascii")
-            + b"\\r\\n"
-            b"Content-Type: text/plain\\r\\n"
-            b"Content-Length: 4\\r\\n"
-            b"\\r\\n"
+            + b"\r\n"
+            b"Content-Type: text/plain\r\n"
+            b"Content-Length: 4\r\n"
+            b"\r\n"
             b"body"
         )
 
@@ -229,11 +229,11 @@ class UploadAdmissionAcceptedHTTPTestCase(UploadAdmissionHTTPTestCase):
         protocol.dataReceived(
             b"POST /_matrix/media/v3/upload?access_token="
             + self.access_token.encode("ascii")
-            + b" HTTP/1.1\\r\\n"
-            b"Connection: close\\r\\n"
-            b"Content-Type: text/plain\\r\\n"
-            b"Content-Length: 4\\r\\n"
-            b"\\r\\n"
+            + b" HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Content-Type: text/plain\r\n"
+            b"Content-Length: 4\r\n"
+            b"\r\n"
             b"body"
         )
         self.reactor.pump([0.01] * 100)
@@ -243,11 +243,11 @@ class UploadAdmissionAcceptedHTTPTestCase(UploadAdmissionHTTPTestCase):
 
     def test_header_and_query_access_tokens_are_rejected(self) -> None:
         protocol, transport = self._send(
-            b"POST /_matrix/media/v3/upload?access_token=query-token HTTP/1.1\\r\\n"
-            b"Connection: close\\r\\n"
-            b"Authorization: Bearer header-token\\r\\n"
-            b"Content-Length: 4\\r\\n"
-            b"\\r\\n"
+            b"POST /_matrix/media/v3/upload?access_token=query-token HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Authorization: Bearer header-token\r\n"
+            b"Content-Length: 4\r\n"
+            b"\r\n"
             b"body"
         )
 
