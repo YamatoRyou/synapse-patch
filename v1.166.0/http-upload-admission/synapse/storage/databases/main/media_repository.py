@@ -1140,8 +1140,10 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
             or not user_id
             or media_bytes < 0
             or expires_ts <= now_ms
-            or any(max_bytes < 0 or period_ms <= 0
-                   for max_bytes, period_ms in normalized_limits)
+            or any(
+                max_bytes < 0 or period_ms <= 0
+                for max_bytes, period_ms in normalized_limits
+            )
         ):
             raise ValueError("Invalid local media upload reservation parameters")
 
@@ -1203,7 +1205,9 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
                     (user_id, cutoff_ts, now_ms),
                 )
                 reservation_row = txn.fetchone()
-                reserved_bytes = int(reservation_row[0]) if reservation_row else 0
+                reserved_bytes = (
+                    int(reservation_row[0]) if reservation_row else 0
+                )
 
                 if used_media_bytes + reserved_bytes + media_bytes > quota_bytes:
                     return False
