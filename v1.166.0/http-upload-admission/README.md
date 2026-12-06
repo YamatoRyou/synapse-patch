@@ -222,6 +222,15 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 
 目前合计 41 项测试已写入竞技场，但**尚未在 Synapse 1.166.0 完整源码树和目标 PostgreSQL 环境运行**。这些数字表示测试用例数量，不表示通过数量。后续验证还需要补充 PostgreSQL 并发测试、上传失败/断连生命周期测试及完整回归。
 
+在完整 Synapse 1.166.0 源码根目录叠加本补丁后，可集中运行这三组测试（当前测试 harness 默认使用 Synapse 测试数据库；这不替代目标 PostgreSQL 并发验证）：
+
+```bash
+python -m twisted.trial \\
+  synapse.tests.api.test_auth_preflight \\
+  synapse.tests.http.test_upload_admission \\
+  synapse.tests.storage.test_media_upload_reservations
+```
+
 ## 7. 安全、兼容性和失败处理要求
 
 - 不得在请求准入前发送 `100 Continue`。
