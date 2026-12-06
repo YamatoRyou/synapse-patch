@@ -36,7 +36,7 @@ from twisted.internet.defer import Deferred
 from twisted.internet.interfaces import IAddress
 from twisted.internet.protocol import Protocol
 from twisted.python.failure import Failure
-from twisted.web.http import HTTPChannel
+from twisted.web.http import HTTPChannel, parse_qs
 from twisted.web.resource import IResource, Resource
 from twisted.web.server import Request
 
@@ -60,6 +60,21 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+
+def parse_query_args_for_upload_preflight(
+    request_target: bytes,
+) -> dict[bytes, list[bytes]]:
+    """Parse query arguments exactly as Twisted's Request does.
+
+    Request.requestReceived normally performs this parsing only after the body
+    has arrived. Upload admission needs the same byte-oriented arguments earlier.
+    """
+    _, separator, query = request_target.partition(b"?")
+    if not separator:
+        return {}
+    return parse_qs(query, 1)
+
 
 _next_request_seq = 0
 

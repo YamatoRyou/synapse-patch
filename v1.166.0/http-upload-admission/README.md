@@ -245,4 +245,15 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 4. 优先批量设计和测试，避免将验证拆成大量零碎交互。
 5. 未经明确授权，不修改生产 Synapse 容器中的源码，也不把未验证实现发布为正式补丁。
 6. 只有在第二补丁实现、迁移、并发、生命周期和回归测试完成后，才能将本 README 中“待实现/设计目标”更新为“已实现/已验证”。
+## 认证预检层（已加入竞技场，尚未接入 HTTP gate）
 
+截至本次提交，已在 `synapse/api/auth/` 下加入完整 Synapse 1.166.0 认证模块副本，并增加上传预检入口：
+
+- `BaseAuth.get_user_by_req_for_upload_preflight()` 临时提供 Twisted 兼容的 query args，复用 Authorization/Bearer token 和 Appservice 身份解析；无论成功或异常都会恢复原始 `request.args`。
+- 预检不调用 `_record_request()`，不设置 `request.requester`。
+- `InternalAuth` 将 token 查询抽取为共用实现；正式请求仍更新 token 使用时间，预检不会调用 `mark_access_token_as_used()`。opaque token 的有效期检查和 guest macaroon 验证保持原逻辑。
+- `MasDelegatedAuth` 的预检入口复用原 introspection、active、scope、用户名及设备检查。
+- `parse_query_args_for_upload_preflight()` 使用 Twisted 自身的 `parse_qs(query, 1)`，与 `Request.requestReceived()` 的 byte query parsing 保持一致。
+- 新增 `tests/api/test_auth_preflight.py`，覆盖身份解析分支、query token 冲突、query 参数解析、请求参数恢复和 InternalAuth token 使用状态。
+
+此阶段仅提供可供 HTTP gate 调用的认证 API；尚未在 `SynapseProtocol.allHeadersReceived()` 中调用，也尚未完成 MAS/Appservice 集成测试和 Synapse 完整测试运行。不能将其视为上传准入功能已生效。

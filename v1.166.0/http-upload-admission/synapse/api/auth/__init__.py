@@ -73,6 +73,11 @@ class Auth(Protocol):
             membership event ID of the user.
         """
 
+    async def get_user_by_req_for_upload_preflight(
+        self, request: Request, query_args: dict[bytes, list[bytes]]
+    ) -> Requester:
+        """Resolve the request identity without recording or attaching the request."""
+
     async def get_user_by_req(
         self,
         request: SynapseRequest,

@@ -17,6 +17,7 @@ from twisted.trial import unittest
 
 from synapse.api.auth.base import BaseAuth
 from synapse.api.auth.internal import InternalAuth
+from synapse.http.site import parse_query_args_for_upload_preflight
 
 
 class _PreflightAuth:
@@ -41,6 +42,24 @@ class _PreflightAuth:
 
 
 class TestUploadAuthPreflight(unittest.TestCase):
+    def test_query_parser_matches_twisted_byte_semantics(self):
+        self.assertEqual(
+            parse_query_args_for_upload_preflight(
+                b"/_matrix/media/v3/upload?access_token=a%2Bb&user_id=%40alice%3Aexample.org&empty="
+            ),
+            {
+                b"access_token": [b"a+b"],
+                b"user_id": [b"@alice:example.org"],
+                b"empty": [b""],
+            },
+        )
+
+    def test_query_parser_without_query(self):
+        self.assertEqual(
+            parse_query_args_for_upload_preflight(b"/_matrix/media/v3/upload"),
+            {},
+        )
+
     def _request(self, headers):
         request = Mock()
         request.args = None
@@ -88,6 +107,19 @@ class TestUploadAuthPreflight(unittest.TestCase):
         )
         self.failureResultOf(deferred)
 
+        self.assertIsNone(request.args)
+
+    def test_authorization_header_and_query_token_conflict_is_rejected(self):
+        auth = _PreflightAuth()
+        request = self._request([b"Bearer header-token"])
+
+        deferred = ensureDeferred(
+            auth.get_user_by_req_for_upload_preflight(
+                request, {b"access_token": [b"query-token"]}
+            )
+        )
+        failure = self.failureResultOf(deferred)
+        self.assertEqual(failure.type.__name__, "MissingClientTokenError")
         self.assertIsNone(request.args)
 
     def test_internal_preflight_does_not_mark_token_used(self):
