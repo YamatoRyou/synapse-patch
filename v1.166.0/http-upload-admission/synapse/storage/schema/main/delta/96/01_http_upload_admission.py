@@ -51,3 +51,10 @@ def run_create(txn: LoggingTransaction, database_engine: BaseDatabaseEngine) -> 
         ON local_media_upload_reservations (state, expires_ts)
         """
     )
+
+    txn.execute(
+        """
+        CREATE INDEX local_media_upload_reservations_finished_idx
+        ON local_media_upload_reservations (state, finished_ts)
+        """
+    )
