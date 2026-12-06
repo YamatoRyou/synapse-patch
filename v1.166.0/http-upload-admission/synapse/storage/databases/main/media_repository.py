@@ -1123,23 +1123,25 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
         reservation_id: str,
         user_id: str,
         media_bytes: int,
-        quota_bytes: int,
-        time_period_ms: int,
+        limits: Collection[tuple[int, int]],
         now_ms: int,
         expires_ts: int,
     ) -> bool:
-        """Atomically reserve upload quota for a user.
+        """Atomically reserve upload quota for a user across all configured windows.
 
-        Returns True when the reservation exists (including an identical retry),
-        or False when the quota would be exceeded.
+        Each limit is a (maximum_bytes, time_period_ms) pair. An empty collection
+        means there is no rolling quota limit, but the reservation is still
+        persisted so it can be accounted for if per-user limits are supplied by
+        a module callback.
         """
+        normalized_limits = tuple(limits)
         if (
             not reservation_id
             or not user_id
             or media_bytes < 0
-            or quota_bytes < 0
-            or time_period_ms <= 0
             or expires_ts <= now_ms
+            or any(max_bytes < 0 or period_ms <= 0
+                   for max_bytes, period_ms in normalized_limits)
         ):
             raise ValueError("Invalid local media upload reservation parameters")
 
@@ -1163,8 +1165,6 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
                     and existing[3] > now_ms
                 )
 
-            cutoff_ts = now_ms - time_period_ms
-
             # Expired reservations stop counting immediately. Marking them
             # released here also bounds stale rows for active users.
             txn.execute(
@@ -1178,33 +1178,35 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
                 (now_ms, user_id, now_ms),
             )
 
-            txn.execute(
-                """
-                SELECT COALESCE(SUM(media_length), 0)
-                FROM local_media_repository
-                WHERE user_id = ? AND created_ts > ?
-                """,
-                (user_id, cutoff_ts),
-            )
-            media_row = txn.fetchone()
-            used_media_bytes = int(media_row[0]) if media_row else 0
+            for quota_bytes, time_period_ms in normalized_limits:
+                cutoff_ts = now_ms - time_period_ms
+                txn.execute(
+                    """
+                    SELECT COALESCE(SUM(media_length), 0)
+                    FROM local_media_repository
+                    WHERE user_id = ? AND created_ts > ?
+                    """,
+                    (user_id, cutoff_ts),
+                )
+                media_row = txn.fetchone()
+                used_media_bytes = int(media_row[0]) if media_row else 0
 
-            txn.execute(
-                """
-                SELECT COALESCE(SUM(media_bytes), 0)
-                FROM local_media_upload_reservations
-                WHERE user_id = ?
-                    AND state = 'reserved'
-                    AND created_ts > ?
-                    AND expires_ts > ?
-                """,
-                (user_id, cutoff_ts, now_ms),
-            )
-            reservation_row = txn.fetchone()
-            reserved_bytes = int(reservation_row[0]) if reservation_row else 0
+                txn.execute(
+                    """
+                    SELECT COALESCE(SUM(media_bytes), 0)
+                    FROM local_media_upload_reservations
+                    WHERE user_id = ?
+                        AND state = 'reserved'
+                        AND created_ts > ?
+                        AND expires_ts > ?
+                    """,
+                    (user_id, cutoff_ts, now_ms),
+                )
+                reservation_row = txn.fetchone()
+                reserved_bytes = int(reservation_row[0]) if reservation_row else 0
 
-            if used_media_bytes + reserved_bytes + media_bytes > quota_bytes:
-                return False
+                if used_media_bytes + reserved_bytes + media_bytes > quota_bytes:
+                    return False
 
             txn.execute(
                 """
