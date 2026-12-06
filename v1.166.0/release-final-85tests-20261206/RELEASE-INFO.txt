@@ -1,0 +1,11 @@
+Synapse HTTP Upload Admission release candidate
+Synapse upstream version: 1.166.0
+Upstream base commit: 78f7dba4e36204211c9eb47795603c3a10012f2e
+Patch sections: 17
+Changed source and test files: 17
+Regression: 85 tests passed
+Test result: PASSED (successes=85)
+Test tree: clean upstream plus the 17 candidate files
+Rust extension: test-only symlink to installed extension
+Production Synapse installation: NOT MODIFIED
+This bundle contains source files, patch, source manifest, and test log.
