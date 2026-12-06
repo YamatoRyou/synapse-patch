@@ -139,6 +139,32 @@ class MediaUploadReservationStoreTestCase(unittest.HomeserverTestCase):
             )
         )
 
+    def test_live_reservation_counts_after_its_window_start(self) -> None:
+        now_ms = self.clock.time_msec()
+        self.get_success(
+            self.store.db_pool.simple_insert(
+                "local_media_upload_reservations",
+                {
+                    "reservation_id": "long-running-reservation",
+                    "user_id": self.user_id,
+                    "media_bytes": 400,
+                    "created_ts": now_ms - 7_200_000,
+                    "expires_ts": now_ms + 60_000,
+                    "state": "reserved",
+                },
+            )
+        )
+
+        # A still-running upload will be committed with a new media timestamp,
+        # so its reservation must continue to count in the current window.
+        self.assertFalse(
+            self._reserve(
+                "cross-window-attempt",
+                200,
+                [(500, 3_600_000)],
+            )
+        )
+
     def test_concurrent_reservations_cannot_oversubscribe_quota(self) -> None:
         now_ms = self.clock.time_msec()
         expires_ts = now_ms + 60_000
