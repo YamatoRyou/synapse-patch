@@ -178,7 +178,7 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 - 多组畸形 Content-Length、重复 Content-Length、Content-Length 与 Transfer-Encoding 冲突的真实 wire-level 测试；已测场景没有进入 Synapse 的 headers-complete/body 接收路径。
 - Synapse 1.166.0 的 SynapseProtocol、SynapseRequest、SynapseSite、InternalAuth、MAS auth 及媒体上传业务路径源码检查。
 
-上述结果属于机制验证和源码分析，不代表第二补丁已完成。第二补丁的 reservation 数据模型、migration 和基础事务接口已加入竞技场；仍需完成认证预检、HTTP gate、拒绝响应、零长度请求、Expect 处理、pipeline 生命周期、上传业务接线、周期性清理调度以及完整回归测试。
+上述结果属于机制验证和源码分析，不代表第二补丁已完成。第二补丁的 reservation 数据模型、migration 和基础事务接口已加入竞技场；仍需完成 HTTP gate 生命周期、零长度请求、Expect 处理、pipeline、拒绝响应和上传业务接线的完整回归测试。
 
 ## 5. 预期解决的问题
 
@@ -257,4 +257,6 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 - `parse_query_args_for_upload_preflight()` 使用 Twisted 自身的 `parse_qs(query, 1)`，与 `Request.requestReceived()` 的 byte query parsing 保持一致。
 - 新增 `tests/api/test_auth_preflight.py`，覆盖身份解析分支、query token 冲突、query 参数解析、请求参数恢复和 InternalAuth token 使用状态。
 
-此阶段仅提供可供 HTTP gate 调用的认证 API；尚未在 `SynapseProtocol.allHeadersReceived()` 中调用，也尚未完成 MAS/Appservice 集成测试和 Synapse 完整测试运行。不能将其视为上传准入功能已生效。
+认证预检 API 已由 `SynapseProtocol.allHeadersReceived()` 调用：目标上传请求在 headers 阶段暂停 parser 与 TCP transport，验证 Content-Length、认证身份并创建 reservation；准入成功后才进入 Twisted 原有 headers/body 流程。`Expect: 100-continue` 因而只会在准入后由 Twisted 发送。缺少 Content-Length、Transfer-Encoding、非支持 Expect、超单文件上限及超 quota 请求会在 body 接收前拒绝。
+
+reservation 已传递到 POST/PUT 上传业务层，并在 `store_local_media` / `update_local_media` 的媒体元数据事务中原子结算；请求失败或在 body 接收前断开时会释放，上传期间每 5 分钟续租，后台每 5 分钟清理过期 reservation。以上代码刚加入竞技场，尚未在 Synapse 完整测试环境执行，不能标记为通过或生产可用。

@@ -205,7 +205,23 @@ class MediaRepository:
             key=lambda limit: limit.time_period_ms, reverse=True
         )
 
+        self.clock.looping_call(
+            self._start_expire_media_upload_reservations, 5 * 60 * 1000
+        )
+
         self.media_repository_callbacks = hs.get_module_api_callbacks().media_repository
+
+    def _start_expire_media_upload_reservations(self) -> Deferred:
+        return self.hs.run_as_background_process(
+            "expire_media_upload_reservations",
+            self._expire_media_upload_reservations,
+        )
+
+    async def _expire_media_upload_reservations(self) -> None:
+        await self.store.expire_local_media_upload_reservations(
+            self.clock.time_msec(),
+            24 * 60 * 60 * 1000,
+        )
 
     def _start_update_recently_accessed(self) -> Deferred:
         return self.hs.run_as_background_process(
@@ -325,6 +341,7 @@ class MediaRepository:
         content_length: int,
         auth_user: UserID,
         media_id: str | None = None,
+        reservation_id: str | None = None,
     ) -> MXCUri:
         """Create or update the content of the given media ID.
 
@@ -436,6 +453,7 @@ class MediaRepository:
                 user_id=auth_user,
                 sha256=sha256,
                 quarantined_by="system" if should_quarantine else None,
+                reservation_id=reservation_id,
             )
         else:
             await self.store.update_local_media(
@@ -446,6 +464,7 @@ class MediaRepository:
                 user_id=auth_user,
                 sha256=sha256,
                 quarantined_by="system" if should_quarantine else None,
+                reservation_id=reservation_id,
             )
 
         try:

@@ -25,6 +25,7 @@ import logging
 import os
 import tempfile
 import time
+import uuid
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Generator, Optional
 
@@ -32,7 +33,7 @@ import attr
 from zope.interface import implementer
 
 from twisted.internet.address import UNIXAddress
-from twisted.internet.defer import Deferred
+from twisted.internet.defer import Deferred, ensureDeferred
 from twisted.internet.interfaces import IAddress
 from twisted.internet.protocol import Protocol
 from twisted.python.failure import Failure
@@ -40,7 +41,7 @@ from twisted.web.http import HTTPChannel, parse_qs
 from twisted.web.resource import IResource, Resource
 from twisted.web.server import Request
 
-from synapse.api.errors import Codes, SynapseError
+from synapse.api.errors import Codes, SynapseError, UserLimitExceededError
 from synapse.config.server import ListenerConfig
 from synapse.http import get_request_user_agent, redact_uri
 from synapse.http.proxy import ProxySite
@@ -60,6 +61,9 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+UPLOAD_RESERVATION_TTL_MS = 60 * 60 * 1000
+UPLOAD_RESERVATION_RENEW_INTERVAL_MS = 5 * 60 * 1000
 
 
 def parse_query_args_for_upload_preflight(
@@ -189,6 +193,8 @@ class SynapseRequest(Request):
         self.our_server_name = our_server_name
         self._max_request_body_size = max_request_body_size
         self._staged_upload_directory: str | None = None
+        self.media_upload_reservation_id: str | None = None
+        self.media_upload_reservation_user_id: str | None = None
         self.request_id_header = request_id_header
         self.synapse_site = site
         self.reactor = site.reactor
@@ -256,6 +262,48 @@ class SynapseRequest(Request):
                 )
 
         super().gotLength(length)
+
+    async def release_media_upload_reservation(self) -> None:
+        """Release an uncommitted reservation after request processing."""
+        reservation_id = self.media_upload_reservation_id
+        user_id = self.media_upload_reservation_user_id
+        self.media_upload_reservation_id = None
+        self.media_upload_reservation_user_id = None
+        if reservation_id is None or user_id is None:
+            return
+
+        try:
+            await self.synapse_site.store.release_local_media_upload_reservation(
+                reservation_id,
+                user_id,
+                self.synapse_site.media_repository.clock.time_msec(),
+            )
+        except Exception:
+            logger.exception(
+                "Failed to release media upload reservation %s", reservation_id
+            )
+
+    def _release_media_upload_reservation_background(self) -> None:
+        reservation_id = self.media_upload_reservation_id
+        user_id = self.media_upload_reservation_user_id
+        self.media_upload_reservation_id = None
+        self.media_upload_reservation_user_id = None
+        if reservation_id is None or user_id is None:
+            return
+
+        try:
+            self.synapse_site.hs.run_as_background_process(
+                "release_media_upload_reservation",
+                self.synapse_site.store.release_local_media_upload_reservation,
+                reservation_id,
+                user_id,
+                self.synapse_site.media_repository.clock.time_msec(),
+            )
+        except Exception:
+            logger.exception(
+                "Unable to schedule release of media upload reservation %s",
+                reservation_id,
+            )
 
     def _cleanup_staged_upload(self) -> None:
         content = getattr(self, "content", None)
@@ -648,6 +696,8 @@ class SynapseRequest(Request):
             reason = Failure(reason)
 
         self.finish_time = time.time()
+        if self.logcontext is None:
+            self._release_media_upload_reservation_background()
         Request.connectionLost(self, reason)
 
         # If request processing has started, defer cleanup until its processing
@@ -924,10 +974,15 @@ class SynapseProtocol(HTTPChannel):
         self.max_request_body_size = max_request_body_size
         self.request_id_header = request_id_header
         self.request_class = request_class
+        self._upload_admission_state: str | None = None
+        self._upload_admission_request: SynapseRequest | None = None
+        self._upload_admission_deferred: Deferred | None = None
+        self._upload_admission_closed = False
+        self._upload_reservation_id: str | None = None
+        self._upload_reservation_user_id: str | None = None
+        self._upload_reservation_renewal_call = None
 
-    def allHeadersReceived(self) -> None:
-        """Select same-filesystem staging before Twisted creates request.content."""
-        request = self.requests[-1]
+    def _get_upload_request(self) -> SynapseRequest | None:
         path = self._path.split(b"?", 1)[0]
         is_post_upload = self._command == b"POST" and path in (
             b"/_matrix/media/r0/upload",
@@ -937,11 +992,368 @@ class SynapseProtocol(HTTPChannel):
         is_put_upload = (
             self._command == b"PUT"
             and path.startswith(b"/_matrix/media/v3/upload/")
+            and path.count(b"/") == 6
         )
         if is_post_upload or is_put_upload:
-            request.enable_staged_upload(self.factory.media_store_directory)
+            return self.requests[-1]
+        return None
 
-        super().allHeadersReceived()
+    def allHeadersReceived(self) -> None:
+        """Hold upload bodies until authentication and quota reservation succeed."""
+        request = self._get_upload_request()
+        if request is None:
+            super().allHeadersReceived()
+            return
+
+        if self._upload_admission_state is not None:
+            request._respond_with_error(
+                SynapseError(400, "Pipelined uploads are not supported")
+            )
+            return
+
+        self._upload_admission_state = "PENDING"
+        self._upload_admission_request = request
+        self.paused = True
+        try:
+            if self.transport is None:
+                raise RuntimeError("HTTP transport is unavailable")
+            self.transport.pauseProducing()
+        except Exception:
+            logger.exception("Unable to pause transport for upload admission")
+            self._upload_admission_state = "REJECTED"
+            request._respond_with_error(
+                SynapseError(503, "Unable to safely pause upload request")
+            )
+            return
+
+        deferred = ensureDeferred(self._perform_upload_admission(request))
+        self._upload_admission_deferred = deferred
+        deferred.addCallbacks(
+            lambda result: self._upload_admission_succeeded(request, result),
+            lambda failure: self._upload_admission_failed(request, failure),
+        )
+
+    async def _perform_upload_admission(
+        self, request: SynapseRequest
+    ) -> tuple[str, str]:
+        """Authenticate and reserve quota without accepting any request body."""
+        transfer_encoding = request.requestHeaders.getRawHeaders(
+            b"Transfer-Encoding"
+        )
+        if transfer_encoding:
+            raise SynapseError(
+                400,
+                "Transfer-Encoding uploads are not supported; Content-Length is required",
+                errcode=Codes.UNKNOWN,
+            )
+
+        content_length = request._get_content_length_from_headers()
+        if content_length is None:
+            raise SynapseError(
+                411,
+                "Upload request must specify a Content-Length",
+                errcode=Codes.UNKNOWN,
+            )
+        if content_length < 0:
+            raise SynapseError(
+                400, "Content-Length must not be negative", errcode=Codes.UNKNOWN
+            )
+
+        if content_length > self.factory.media_repository.max_upload_size:
+            raise SynapseError(
+                413,
+                "Upload request body is too large",
+                errcode=Codes.TOO_LARGE,
+            )
+        if content_length > self.max_request_body_size:
+            raise SynapseError(
+                413,
+                "Upload request body is too large",
+                errcode=Codes.TOO_LARGE,
+            )
+
+        expect_headers = request.requestHeaders.getRawHeaders(b"Expect")
+        if expect_headers and (
+            len(expect_headers) != 1
+            or expect_headers[0].lower() != b"100-continue"
+            or self._version != b"HTTP/1.1"
+        ):
+            raise SynapseError(
+                417, "Unsupported Expect header", errcode=Codes.UNKNOWN
+            )
+
+        query_args = parse_query_args_for_upload_preflight(self._path)
+        requester = await self.factory.auth.get_user_by_req_for_upload_preflight(
+            request, query_args
+        )
+        user_id = requester.user.to_string()
+
+        media_repository = self.factory.media_repository
+        callbacks = media_repository.media_repository_callbacks
+        limits = await callbacks.get_media_upload_limits_for_user(user_id)
+        if limits is None:
+            limits = media_repository.default_media_upload_limits
+
+        normalized_limits = [
+            (limit.max_bytes, limit.time_period_ms) for limit in limits
+        ]
+        now_ms = media_repository.clock.time_msec()
+        reservation_id = uuid.uuid4().hex
+        accepted = await self.factory.store.reserve_local_media_upload(
+            reservation_id=reservation_id,
+            user_id=user_id,
+            media_bytes=content_length,
+            limits=normalized_limits,
+            now_ms=now_ms,
+            expires_ts=now_ms + UPLOAD_RESERVATION_TTL_MS,
+        )
+        if not accepted:
+            selected_limit = limits[0] if limits else None
+            sent_bytes = 0
+            for limit in limits:
+                used_bytes = await self.factory.store.get_media_uploaded_size_for_user(
+                    user_id=user_id,
+                    time_period_ms=limit.time_period_ms,
+                )
+                if selected_limit is None or (
+                    used_bytes + content_length > limit.max_bytes
+                ):
+                    selected_limit = limit
+                    sent_bytes = used_bytes
+                    if used_bytes + content_length > limit.max_bytes:
+                        break
+
+            if selected_limit is not None:
+                await callbacks.on_media_upload_limit_exceeded(
+                    user_id=user_id,
+                    limit=selected_limit,
+                    sent_bytes=sent_bytes,
+                    attempted_bytes=content_length,
+                )
+                info_uri = (
+                    selected_limit.info_uri
+                    or self.factory.hs.config.media.media_upload_limit_fallback_info_uri
+                )
+                raise UserLimitExceededError(
+                    403,
+                    "Media upload limit exceeded",
+                    info_uri=info_uri,
+                    can_upgrade=selected_limit.can_upgrade,
+                )
+
+            raise SynapseError(
+                403,
+                "Media upload limit exceeded",
+                errcode=Codes.USER_LIMIT_EXCEEDED,
+            )
+
+        return reservation_id, user_id
+
+    def _upload_admission_succeeded(
+        self,
+        request: SynapseRequest,
+        result: tuple[str, str],
+    ) -> None:
+        reservation_id, user_id = result
+        if (
+            self._upload_admission_closed
+            or self._upload_admission_state != "PENDING"
+            or self._upload_admission_request is not request
+            or not self.requests
+            or self.requests[-1] is not request
+        ):
+            self._release_upload_reservation_background(reservation_id, user_id)
+            return
+
+        request.media_upload_reservation_id = reservation_id
+        request.media_upload_reservation_user_id = user_id
+        request.enable_staged_upload(self.factory.media_store_directory)
+        self._upload_reservation_id = reservation_id
+        self._upload_reservation_user_id = user_id
+        self._upload_admission_state = "GRANTED"
+        self._upload_admission_deferred = None
+
+        try:
+            # Twisted sends 100 Continue from here, but only after admission.
+            super().allHeadersReceived()
+        except Exception:
+            logger.exception("Failed to initialize admitted upload request")
+            request._release_media_upload_reservation_background()
+            self._upload_admission_state = "REJECTED"
+            self.loseConnection()
+            return
+
+        self._schedule_upload_reservation_renewal(request, reservation_id, user_id)
+        self.factory.reactor.callLater(
+            0, self._resume_after_upload_admission, request
+        )
+
+    def _upload_admission_failed(self, request: SynapseRequest, failure: Failure) -> None:
+        if (
+            self._upload_admission_closed
+            or self._upload_admission_state != "PENDING"
+            or self._upload_admission_request is not request
+        ):
+            return None
+
+        self._upload_admission_deferred = None
+        self._upload_admission_state = "REJECTED"
+        error = failure.value
+        if not isinstance(error, SynapseError):
+            logger.error(
+                "Upload admission failed unexpectedly",
+                exc_info=(failure.type, failure.value, failure.getTracebackObject()),
+            )
+            error = SynapseError(
+                503, "Unable to validate upload request", errcode=Codes.UNKNOWN
+            )
+        request._respond_with_error(error)
+        return None
+
+    def _resume_after_upload_admission(self, request: SynapseRequest) -> None:
+        if (
+            self._upload_admission_closed
+            or self._upload_admission_request is not request
+        ):
+            return
+
+        self.paused = False
+        # Process bytes already buffered in the same dataReceived call before
+        # allowing the transport to deliver additional body bytes.
+        self.dataReceived(b"")
+        if self.transport is not None:
+            self.transport.resumeProducing()
+
+    def allContentReceived(self) -> None:
+        if self._upload_admission_state == "PENDING":
+            # Defensive guard for the zero-length request path.
+            return
+
+        if self._upload_admission_state in ("GRANTED", "BODY_COMPLETE"):
+            self._upload_admission_state = "BODY_COMPLETE"
+            self._cancel_upload_reservation_renewal()
+            self._upload_reservation_id = None
+            self._upload_reservation_user_id = None
+
+        super().allContentReceived()
+        if self._upload_admission_state == "BODY_COMPLETE":
+            self._upload_admission_state = None
+            self._upload_admission_request = None
+
+    def _release_upload_reservation_background(
+        self, reservation_id: str, user_id: str
+    ) -> None:
+        try:
+            self.factory.hs.run_as_background_process(
+                "release_media_upload_reservation",
+                self.factory.store.release_local_media_upload_reservation,
+                reservation_id,
+                user_id,
+                self.factory.media_repository.clock.time_msec(),
+            )
+        except Exception:
+            logger.exception(
+                "Unable to schedule release of media upload reservation %s",
+                reservation_id,
+            )
+
+    def _schedule_upload_reservation_renewal(
+        self, request: SynapseRequest, reservation_id: str, user_id: str
+    ) -> None:
+        self._cancel_upload_reservation_renewal()
+        self._upload_reservation_renewal_call = self.factory.reactor.callLater(
+            UPLOAD_RESERVATION_RENEW_INTERVAL_MS / 1000,
+            self._renew_upload_reservation,
+            request,
+            reservation_id,
+            user_id,
+        )
+
+    def _cancel_upload_reservation_renewal(self) -> None:
+        call = self._upload_reservation_renewal_call
+        self._upload_reservation_renewal_call = None
+        if call is not None and call.active():
+            call.cancel()
+
+    def _renew_upload_reservation(
+        self, request: SynapseRequest, reservation_id: str, user_id: str
+    ) -> None:
+        if (
+            self._upload_admission_closed
+            or self._upload_admission_state != "GRANTED"
+            or self._upload_admission_request is not request
+        ):
+            return
+
+        now_ms = self.factory.media_repository.clock.time_msec()
+        deferred = ensureDeferred(
+            self.factory.store.renew_local_media_upload_reservation(
+                reservation_id,
+                user_id,
+                now_ms,
+                now_ms + UPLOAD_RESERVATION_TTL_MS,
+            )
+        )
+        deferred.addCallbacks(
+            lambda renewed: self._upload_reservation_renewed(
+                request, reservation_id, user_id, renewed
+            ),
+            lambda failure: self._upload_reservation_renewal_failed(
+                request, failure
+            ),
+        )
+
+    def _upload_reservation_renewed(
+        self,
+        request: SynapseRequest,
+        reservation_id: str,
+        user_id: str,
+        renewed: bool,
+    ) -> None:
+        if (
+            self._upload_admission_state != "GRANTED"
+            or self._upload_admission_request is not request
+        ):
+            return
+        if not renewed:
+            self._abort_upload_after_reservation_loss()
+            return
+        self._schedule_upload_reservation_renewal(request, reservation_id, user_id)
+
+    def _upload_reservation_renewal_failed(
+        self, request: SynapseRequest, failure: Failure
+    ) -> None:
+        if (
+            self._upload_admission_state != "GRANTED"
+            or self._upload_admission_request is not request
+        ):
+            return None
+        logger.error(
+            "Failed to renew upload quota reservation",
+            exc_info=(failure.type, failure.value, failure.getTracebackObject()),
+        )
+        self._abort_upload_after_reservation_loss()
+        return None
+
+    def _abort_upload_after_reservation_loss(self) -> None:
+        logger.error("Aborting upload because its quota reservation was lost")
+        transport = self.transport
+        if transport is not None:
+            abort = getattr(transport, "abortConnection", None)
+            if abort is not None:
+                abort()
+            else:
+                self.loseConnection()
+
+    def connectionLost(self, reason: Failure) -> None:  # type: ignore[override]
+        self._upload_admission_closed = True
+        self._cancel_upload_reservation_renewal()
+        deferred = self._upload_admission_deferred
+        self._upload_admission_deferred = None
+        if deferred is not None and not deferred.called:
+            deferred.cancel()
+        super().connectionLost(reason)
+        self.factory.removeConnection(self)
 
     def connectionMade(self) -> None:
         """
@@ -1030,6 +1442,10 @@ class SynapseSite(ProxySite):
 
         self.site_tag = site_tag
         self.reactor: ISynapseReactor = reactor
+        self.hs = hs
+        self.auth = hs.get_auth()
+        self.store = hs.get_datastores().main
+        self.media_repository = hs.get_media_repository()
         self.server_name = hs.hostname
         self.media_store_directory = (
             hs.get_media_repository().media_storage.local_media_directory
