@@ -1200,10 +1200,9 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
                     FROM local_media_upload_reservations
                     WHERE user_id = ?
                         AND state = 'reserved'
-                        AND created_ts > ?
                         AND expires_ts > ?
                     """,
-                    (user_id, cutoff_ts, now_ms),
+                    (user_id, now_ms),
                 )
                 reservation_row = txn.fetchone()
                 reserved_bytes = (
