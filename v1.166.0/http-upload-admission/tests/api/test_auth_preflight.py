@@ -47,7 +47,8 @@ class TestUploadAuthPreflight(unittest.TestCase):
     def test_query_parser_matches_twisted_byte_semantics(self):
         self.assertEqual(
             parse_query_args_for_upload_preflight(
-                b"/_matrix/media/v3/upload?access_token=a%2Bb&user_id=%40alice%3Aexample.org&empty="
+                b"/_matrix/media/v3/upload?access_token=a%2Bb&"
+                b"user_id=%40alice%3Aexample.org&empty="
             ),
             {
                 b"access_token": [b"a+b"],
