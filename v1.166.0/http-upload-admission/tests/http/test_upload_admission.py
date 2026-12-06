@@ -11,6 +11,7 @@
 
 from twisted.internet.address import IPv6Address
 from twisted.internet.error import ConnectionDone
+from twisted.internet.defer import Deferred
 from twisted.internet.testing import MemoryReactor, StringTransport
 from twisted.python.failure import Failure
 
@@ -351,6 +352,61 @@ hijack_auth = False
             )
         )
         self.assertEqual(state, "released")
+
+    def test_reservation_renews_until_media_storage_finishes(self) -> None:
+        media_repository = self.hs.get_media_repository()
+        storage_finished = Deferred()
+
+        async def delayed_store(*args, **kwargs):
+            await storage_finished
+            return "mxc://test/aaaaaaaaaaaaaaaaaaaaaaaa"
+
+        media_repository.create_or_update_content = delayed_store
+        protocol, transport = self._connect()
+        protocol.dataReceived(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Authorization: Bearer "
+            + self.access_token.encode("ascii")
+            + b"\r\n"
+            b"Content-Type: text/plain\r\n"
+            b"Content-Length: 4\r\n"
+            b"\r\n"
+        )
+        self.reactor.pump([0.01] * 100)
+        protocol.dataReceived(b"body")
+        self.reactor.pump([0.01] * 100)
+
+        request = protocol.requests[-1]
+        reservation_id = request.media_upload_reservation_id
+        self.assertIsNotNone(reservation_id)
+        self.assertEqual(protocol._upload_admission_state, "BODY_COMPLETE")
+        old_expiry = self.get_success(
+            self.hs.get_datastores().main.db_pool.simple_select_one_onecol(
+                "local_media_upload_reservations",
+                {"reservation_id": reservation_id},
+                "expires_ts",
+            )
+        )
+
+        # Advance beyond the five-minute renewal interval while media storage
+        # remains pending. The reservation must still be extended.
+        self.reactor.advance(5 * 60)
+        self.reactor.advance(0.1)
+        new_expiry = self.get_success(
+            self.hs.get_datastores().main.db_pool.simple_select_onecol(
+                "local_media_upload_reservations",
+                {"reservation_id": reservation_id},
+                "expires_ts",
+            )
+        )
+        self.assertGreater(new_expiry, old_expiry)
+        self.assertFalse(transport.disconnecting)
+
+        storage_finished.callback(None)
+        self.reactor.advance(0.1)
+        self.assertIn(b"HTTP/1.1 200", transport.value())
+        self.assertTrue(transport.disconnecting)
 
     def test_async_put_upload_is_admitted_and_committed(self) -> None:
         media_id = "a" * 24
