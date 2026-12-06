@@ -93,6 +93,62 @@ class UploadAdmissionHTTPTestCase(HomeserverTestCase):
         self.assertTrue(response.startswith(b"HTTP/1.1 400 "))
         self.assertFalse(hasattr(protocol.requests[-1], "content"))
 
+    def test_duplicate_content_length_is_rejected_before_body_storage(self) -> None:
+        protocol, transport = self._send(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\\r\\n"
+            b"Connection: close\\r\\n"
+            b"Content-Length: 4\\r\\n"
+            b"Content-Length: 4\\r\\n"
+            b"\\r\\n"
+            b"body"
+        )
+
+        self.assertTrue(transport.disconnecting)
+        self.assertTrue(transport.value().startswith(b"HTTP/1.1 400 "))
+        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+
+    def test_invalid_content_length_is_rejected_before_body_storage(self) -> None:
+        for value in (b"four", b"-1", b"1, 1"):
+            with self.subTest(value=value):
+                protocol, transport = self._send(
+                    b"POST /_matrix/media/v3/upload HTTP/1.1\\r\\n"
+                    b"Connection: close\\r\\n"
+                    b"Content-Length: " + value + b"\\r\\n\\r\\n"
+                )
+
+                self.assertTrue(transport.disconnecting)
+                self.assertTrue(transport.value().startswith(b"HTTP/1.1 400 "))
+                self.assertFalse(hasattr(protocol.requests[-1], "content"))
+
+    def test_content_length_with_transfer_encoding_is_rejected(self) -> None:
+        protocol, transport = self._send(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\\r\\n"
+            b"Connection: close\\r\\n"
+            b"Content-Length: 4\\r\\n"
+            b"Transfer-Encoding: chunked\\r\\n"
+            b"\\r\\n"
+        )
+
+        self.assertTrue(transport.disconnecting)
+        self.assertTrue(transport.value().startswith(b"HTTP/1.1 400 "))
+        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+
+    def test_unsupported_expect_is_rejected_before_body_storage(self) -> None:
+        protocol, transport = self._send(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\\r\\n"
+            b"Connection: close\\r\\n"
+            b"Expect: 100-continue, something-else\\r\\n"
+            b"Content-Length: 4\\r\\n"
+            b"\\r\\n"
+        )
+
+        response = transport.value()
+        self.assertTrue(transport.disconnecting)
+        self.assertTrue(response.startswith(b"HTTP/1.1 417 "))
+        self.assertNotIn(b"100 Continue", response)
+        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+
+
     def test_single_file_limit_is_checked_before_authentication(self) -> None:
         too_large = self.hs.config.media.max_upload_size + 1
         protocol, transport = self._send(
@@ -136,6 +192,68 @@ class UploadAdmissionAcceptedHTTPTestCase(UploadAdmissionHTTPTestCase):
 
         self.assertIn(b"HTTP/1.1 200", transport.value())
         self.assertTrue(transport.disconnecting)
+
+    def test_body_buffered_with_headers_is_processed_after_admission(self) -> None:
+        protocol, transport = self._connect()
+        protocol.dataReceived(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\\r\\n"
+            b"Connection: close\\r\\n"
+            b"Authorization: Bearer "
+            + self.access_token.encode("ascii")
+            + b"\\r\\n"
+            b"Content-Type: text/plain\\r\\n"
+            b"Content-Length: 4\\r\\n"
+            b"\\r\\n"
+            b"body"
+        )
+
+        # The body is in the same dataReceived() buffer as the headers. It must
+        # remain buffered until the asynchronous admission callback grants access.
+        self.assertFalse(transport.disconnecting)
+        self.assertNotIn(b"HTTP/1.1 200", transport.value())
+        self.reactor.pump([0.01] * 100)
+
+        self.assertIn(b"HTTP/1.1 200", transport.value())
+        self.assertTrue(transport.disconnecting)
+        self.assertEqual(
+            self.get_success(
+                self.hs.get_datastores().main.get_media_uploaded_size_for_user(
+                    self.user_id, 60 * 60 * 1000
+                )
+            ),
+            4,
+        )
+
+    def test_query_access_token_is_accepted_by_header_preflight(self) -> None:
+        protocol, transport = self._connect()
+        protocol.dataReceived(
+            b"POST /_matrix/media/v3/upload?access_token="
+            + self.access_token.encode("ascii")
+            + b" HTTP/1.1\\r\\n"
+            b"Connection: close\\r\\n"
+            b"Content-Type: text/plain\\r\\n"
+            b"Content-Length: 4\\r\\n"
+            b"\\r\\n"
+            b"body"
+        )
+        self.reactor.pump([0.01] * 100)
+
+        self.assertIn(b"HTTP/1.1 200", transport.value())
+        self.assertTrue(transport.disconnecting)
+
+    def test_header_and_query_access_tokens_are_rejected(self) -> None:
+        protocol, transport = self._send(
+            b"POST /_matrix/media/v3/upload?access_token=query-token HTTP/1.1\\r\\n"
+            b"Connection: close\\r\\n"
+            b"Authorization: Bearer header-token\\r\\n"
+            b"Content-Length: 4\\r\\n"
+            b"\\r\\n"
+            b"body"
+        )
+
+        self.assertTrue(transport.disconnecting)
+        self.assertTrue(transport.value().startswith(b"HTTP/1.1 401 "))
+        self.assertFalse(hasattr(protocol.requests[-1], "content"))
 
     def test_expect_continue_is_sent_after_successful_admission(self) -> None:
         protocol, transport = self._connect()
