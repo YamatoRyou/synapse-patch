@@ -131,15 +131,17 @@ Synapse 现有媒体上传限制主要在媒体上传业务处理阶段检查。
 
 并发请求必须通过数据库事务/锁定或等价原子机制完成“读取用量 + 检查 + 建立 reservation”，避免两个请求同时基于同一旧用量通过。
 
-Reservation 生命周期至少需要区分：
+持久化 reservation 表只保存三个状态：
 
-- 已预留、尚未接收 body。
-- body 接收中。
-- 媒体业务处理/存储中。
-- 媒体数据库记录已成功登记。
-- 已提交、已释放或已过期。
+- `reserved`：额度已占用，上传尚未完成。
+- `committed`：媒体元数据与 reservation 已在同一数据库事务中提交。
+- `released`：上传失败、取消或过期，额度不再占用。
 
-不能把 TCP 连接断开一概视为释放：如果媒体文件已经持久化或数据库已登记，必须按实际提交阶段进行幂等结算。reservation 与媒体记录之间的结算需要避免“文件已成功但 reservation 未结算”以及“重复结算导致双重扣额”。
+body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期状态，不应伪装成数据库 reservation 状态。
+
+媒体元数据登记与 reservation 结算必须在同一个事务内完成。新媒体插入或现有媒体更新成功时，将 reservation 设为 `committed` 并记录 media_id；如果实际 media_length 与预留字节数不一致、reservation 已过期或状态已终止，则整个媒体元数据事务回滚。这样不会出现“媒体记录已提交但 reservation 仍处于 reserved”的数据库崩溃窗口，也不需要通过检查 media_id 是否存在来猜测结算状态。
+
+不能把 TCP 连接断开一概视为释放：如果业务已经完成媒体元数据提交，reservation 已经是 committed；否则才可以释放 reserved reservation。媒体文件与数据库事务不具备跨文件系统原子性，文件已移动但数据库事务失败时可能留下孤立文件，后续业务接线必须明确清理责任。
 
 ### 3.6 与补丁一的合并要求
 
@@ -221,7 +223,7 @@ Reservation 生命周期至少需要区分：
 - `tests/storage/test_media_upload_reservations.py`：reservation 存储层测试。
 - Site/HTTP server 依赖注入位置（优先利用现有 `SynapseSite` 构造时持有的 HomeServer 依赖，避免无必要地扩大改动）。
 
-这是一份待验证清单，不是已确认的最终文件列表。新增 migration 的编号必须从目标版本真实 schema 目录核实后确定，禁止猜测编号。是否需要独立 coordinator 模块，也应在确认职责边界后决定。
+这是一份待验证清单，不是已确认的最终文件列表。已核实 Synapse 1.166.0 的 schema version 为 95，故本补丁使用 96；后续 migration 编号仍必须依据目标版本真实 schema 目录确定，禁止猜测。是否需要独立 coordinator 模块，也应在确认职责边界后决定。
 
 ## 7. 安全、兼容性和失败处理要求
 
