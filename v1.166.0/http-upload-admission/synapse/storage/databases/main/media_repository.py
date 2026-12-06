@@ -552,6 +552,13 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
         if quarantined_by is not None:
             updatevalues["quarantined_by"] = quarantined_by
 
+        # A media ID placeholder can be created well before its content is
+        # uploaded. Once an admitted upload fills it, the rolling quota window
+        # must start from the content upload, not the placeholder creation.
+        reservation_now_ms = self.clock.time_msec()
+        if reservation_id is not None:
+            updatevalues["created_ts"] = reservation_now_ms
+
         if reservation_id is None:
             await self.db_pool.simple_update_one(
                 "local_media_repository",
@@ -586,7 +593,7 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
                 user_id.to_string(),
                 media_id,
                 media_length,
-                self.clock.time_msec(),
+                reservation_now_ms,
             )
 
         await self.db_pool.runInteraction(

@@ -162,7 +162,7 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 
 - `SCHEMA_VERSION` 从 95 提升到 96，`SCHEMA_COMPAT_VERSION` 保持 84。
 - 新增 `local_media_upload_reservations` 表及用户/状态/到期索引。
-- 新增 reservation 创建、续租、释放、过期清理接口；创建时支持同时检查 Synapse 的全部 `media_upload_limits` 时间窗口，空限制列表仍持久化 reservation。过期清理 API 已提供，但尚未接入周期性后台调度。
+- 新增 reservation 创建、续租、释放、过期清理接口；创建时支持同时检查 Synapse 的全部 `media_upload_limits` 时间窗口，空限制列表仍持久化 reservation。`MediaRepository` 已接入每 5 分钟一次的过期清理调度。
 - PostgreSQL 使用 `users` 用户行 `FOR UPDATE`；SQLite 先执行针对用户行的 no-op `UPDATE` 取得写锁，再读取额度和写入 reservation。
 - 新媒体登记或现有媒体更新可选择在同一事务内结算 reservation；实际 `media_length` 必须与预留字节数一致，且 reservation 尚未过期，否则整个媒体元数据事务回滚。
 - 额度计算对每个时间窗口分别统计已登记媒体，并将所有仍有效的 reservation 计入每个窗口（即使上传跨过窗口起点）；不使用 `media_id` 是否存在作为结算依据，避免长上传、占位记录和更新旧媒体造成提前释放。
@@ -178,7 +178,7 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 - 多组畸形 Content-Length、重复 Content-Length、Content-Length 与 Transfer-Encoding 冲突的真实 wire-level 测试；已测场景没有进入 Synapse 的 headers-complete/body 接收路径。
 - Synapse 1.166.0 的 SynapseProtocol、SynapseRequest、SynapseSite、InternalAuth、MAS auth 及媒体上传业务路径源码检查。
 
-上述结果属于机制验证和源码分析，不代表第二补丁已完成。第二补丁的 reservation 数据模型、migration 和基础事务接口已加入竞技场；仍需完成 HTTP gate 生命周期、零长度请求、Expect 处理、pipeline、拒绝响应和上传业务接线的完整回归测试。
+上述结果属于机制验证和源码分析。HTTP gate、零长度请求、Expect 处理、请求队列保护、拒绝响应和 POST/PUT 业务接线已加入当前补丁；仍需在完整 Synapse 1.166.0 环境执行回归，并补充目标 PostgreSQL 的并发与故障注入验证。
 
 ## 5. 预期解决的问题
 
@@ -217,10 +217,10 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 测试文件：
 
 - `synapse/tests/api/test_auth_preflight.py`：11 项认证预检测试。
-- `synapse/tests/http/test_upload_admission.py`：23 项 HTTP wire-level 准入测试。
+- `synapse/tests/http/test_upload_admission.py`：22 项 HTTP wire-level 准入测试。
 - `synapse/tests/storage/test_media_upload_reservations.py`：8 项 reservation 存储层测试。
 
-目前合计 42 项测试已写入竞技场，但**尚未在 Synapse 1.166.0 完整源码树和目标 PostgreSQL 环境运行**。这些数字表示测试用例数量，不表示通过数量。后续验证还需要补充 PostgreSQL 并发测试、上传失败/断连生命周期测试及完整回归。
+目前合计 41 项测试已写入竞技场，但**尚未在 Synapse 1.166.0 完整源码树和目标 PostgreSQL 环境运行**。这些数字表示测试用例数量，不表示通过数量。后续验证还需要补充 PostgreSQL 并发测试、上传失败/断连生命周期测试及完整回归。
 
 ## 7. 安全、兼容性和失败处理要求
 

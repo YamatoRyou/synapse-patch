@@ -299,13 +299,14 @@ class MediaUploadReservationStoreTestCase(unittest.HomeserverTestCase):
 
     def test_update_placeholder_and_commit_reservation_together(self) -> None:
         now_ms = self.clock.time_msec()
+        placeholder_created_ts = now_ms - 2 * 86_400_000
         self.get_success(
             self.store.db_pool.simple_insert(
                 "local_media_repository",
                 {
                     "media_id": "placeholder-media",
                     "user_id": self.user_id,
-                    "created_ts": now_ms,
+                    "created_ts": placeholder_created_ts,
                     "media_length": None,
                 },
             )
@@ -332,3 +333,15 @@ class MediaUploadReservationStoreTestCase(unittest.HomeserverTestCase):
             )
         )
         self.assertEqual(row, ("committed", "placeholder-media"))
+
+        media = self.get_success(self.store.get_local_media("placeholder-media"))
+        self.assertIsNotNone(media)
+        self.assertEqual(media.created_ts, now_ms)
+        self.assertEqual(
+            self.get_success(
+                self.store.get_media_uploaded_size_for_user(
+                    self.user_id, 86_400_000
+                )
+            ),
+            64,
+        )

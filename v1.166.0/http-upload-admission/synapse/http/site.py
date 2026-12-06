@@ -1058,17 +1058,26 @@ class SynapseProtocol(HTTPChannel):
                 errcode=Codes.UNKNOWN,
             )
 
-        content_length = request._get_content_length_from_headers()
-        if content_length is None:
+        content_length_headers = request.requestHeaders.getRawHeaders(
+            b"Content-Length"
+        )
+        if content_length_headers is None:
             raise SynapseError(
                 411,
                 "Upload request must specify a Content-Length",
                 errcode=Codes.UNKNOWN,
             )
-        if content_length < 0:
+        if (
+            len(content_length_headers) != 1
+            or not content_length_headers[0].strip().isdigit()
+        ):
             raise SynapseError(
-                400, "Content-Length must not be negative", errcode=Codes.UNKNOWN
+                400,
+                "Content-Length must contain only decimal digits",
+                errcode=Codes.UNKNOWN,
             )
+        content_length = request._get_content_length_from_headers()
+        assert content_length is not None
 
         if content_length > self.factory.media_repository.max_upload_size:
             raise SynapseError(

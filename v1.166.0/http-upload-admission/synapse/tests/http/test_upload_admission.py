@@ -128,6 +128,19 @@ class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
         self.assertTrue(transport.value().startswith(b"HTTP/1.1 400 "))
         self.assertFalse(hasattr(protocol.requests[-1], "content"))
 
+    def test_signed_content_length_is_rejected_before_body_storage(self) -> None:
+        protocol, transport = self._send(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\\r\\n"
+            b"Connection: close\\r\\n"
+            b"Content-Length: +4\\r\\n"
+            b"\\r\\n"
+            b"body"
+        )
+
+        self.assertTrue(transport.disconnecting)
+        self.assertTrue(transport.value().startswith(b"HTTP/1.1 400 "))
+        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+
     def test_negative_content_length_is_rejected_before_body_storage(self) -> None:
         protocol, transport = self._send(
             b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
