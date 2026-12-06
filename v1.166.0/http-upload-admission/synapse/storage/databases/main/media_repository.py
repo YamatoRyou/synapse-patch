@@ -518,6 +518,7 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
                 reservation_id,
                 user_id.to_string(),
                 media_id,
+                media_length,
                 self.clock.time_msec(),
             )
 
@@ -1319,6 +1320,7 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
         reservation_id: str,
         user_id: str,
         media_id: str,
+        media_length: int,
         now_ms: int,
     ) -> None:
         txn.execute(
@@ -1327,25 +1329,33 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
             SET state = 'committed', media_id = ?, finished_ts = ?
             WHERE reservation_id = ?
                 AND user_id = ?
+                AND media_bytes = ?
                 AND state = 'reserved'
             """,
-            (media_id, now_ms, reservation_id, user_id),
+            (media_id, now_ms, reservation_id, user_id, media_length),
         )
         if txn.rowcount == 1:
             return
 
         txn.execute(
             """
-            SELECT state, media_id
+            SELECT media_bytes, state, media_id
             FROM local_media_upload_reservations
             WHERE reservation_id = ? AND user_id = ?
             """,
             (reservation_id, user_id),
         )
         row = txn.fetchone()
-        if row is not None and row[0] == "committed" and row[1] == media_id:
+        if (
+            row is not None
+            and row[0] == media_length
+            and row[1] == "committed"
+            and row[2] == media_id
+        ):
             return
-        raise ValueError("Upload reservation is not active for this user")
+        raise ValueError(
+            "Upload reservation is not active or its byte count does not match"
+        )
 
     async def get_media_uploaded_size_for_user(
         self, user_id: str, time_period_ms: int
