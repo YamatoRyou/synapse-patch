@@ -584,6 +584,7 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
                 reservation_id,
                 user_id.to_string(),
                 media_id,
+                media_length,
                 self.clock.time_msec(),
             )
 
