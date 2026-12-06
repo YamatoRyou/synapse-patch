@@ -15,8 +15,8 @@ from twisted.internet.testing import MemoryReactor, StringTransport
 from synapse.app.homeserver import SynapseHomeServer
 from synapse.config.repository import MediaUploadLimit
 from synapse.server import HomeServer
-from synapse.util.clock import Clock
 from synapse.types import UserID
+from synapse.util.clock import Clock
 
 from tests.unittest import HomeserverTestCase
 
