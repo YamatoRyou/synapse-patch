@@ -16,6 +16,7 @@ from synapse.app.homeserver import SynapseHomeServer
 from synapse.config.repository import MediaUploadLimit
 from synapse.server import HomeServer
 from synapse.util.clock import Clock
+from synapse.types import UserID
 
 from tests.unittest import HomeserverTestCase
 
@@ -309,6 +310,77 @@ hijack_auth = False
 
         self.assertTrue(transport.disconnecting)
         self.assertTrue(transport.value().startswith(b"HTTP/1.1 401 "))
+        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+
+    def test_async_put_upload_is_admitted_and_committed(self) -> None:
+        media_id = "a" * 24
+        self.get_success(
+            self.hs.get_datastores().main.store_local_media_id(
+                media_id,
+                self.clock.time_msec(),
+                UserID.from_string(self.user_id),
+            )
+        )
+        protocol, transport = self._connect()
+        protocol.dataReceived(
+            b"PUT /_matrix/media/v3/upload/"
+            + self.hs.hostname.encode("ascii")
+            + b"/"
+            + media_id.encode("ascii")
+            + b" HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Authorization: Bearer "
+            + self.access_token.encode("ascii")
+            + b"\r\n"
+            b"Content-Type: text/plain\r\n"
+            b"Content-Length: 4\r\n"
+            b"\r\n"
+            b"body"
+        )
+        self.reactor.pump([0.01] * 100)
+
+        self.assertIn(b"HTTP/1.1 200", transport.value())
+        self.assertTrue(transport.disconnecting)
+        media = self.get_success(
+            self.hs.get_datastores().main.get_local_media(media_id)
+        )
+        self.assertEqual(media.media_length, 4)
+
+    def test_async_put_for_another_server_is_rejected_before_body(self) -> None:
+        protocol, transport = self._send(
+            b"PUT /_matrix/media/v3/upload/other.example/"
+            b"aaaaaaaaaaaaaaaaaaaaaaaa HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Authorization: Bearer "
+            + self.access_token.encode("ascii")
+            + b"\r\n"
+            b"Content-Length: 4\r\n"
+            b"\r\n"
+            b"body"
+        )
+        self.reactor.pump([0.01] * 100)
+
+        self.assertTrue(transport.disconnecting)
+        self.assertTrue(transport.value().startswith(b"HTTP/1.1 404 "))
+        self.assertFalse(hasattr(protocol.requests[-1], "content"))
+
+    def test_async_put_for_unknown_media_id_is_rejected_before_body(self) -> None:
+        protocol, transport = self._send(
+            b"PUT /_matrix/media/v3/upload/"
+            + self.hs.hostname.encode("ascii")
+            + b"/aaaaaaaaaaaaaaaaaaaaaaaa HTTP/1.1\r\n"
+            b"Connection: close\r\n"
+            b"Authorization: Bearer "
+            + self.access_token.encode("ascii")
+            + b"\r\n"
+            b"Content-Length: 4\r\n"
+            b"\r\n"
+            b"body"
+        )
+        self.reactor.pump([0.01] * 100)
+
+        self.assertTrue(transport.disconnecting)
+        self.assertTrue(transport.value().startswith(b"HTTP/1.1 404 "))
         self.assertFalse(hasattr(protocol.requests[-1], "content"))
 
     def test_expect_continue_is_sent_after_successful_admission(self) -> None:
