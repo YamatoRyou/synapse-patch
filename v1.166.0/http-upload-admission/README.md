@@ -220,7 +220,7 @@ body 接收中、媒体文件写入中等阶段属于 HTTP request 生命周期�
 - `tests/http/test_upload_admission.py`：23 项 HTTP wire-level 准入测试。
 - `tests/storage/test_media_upload_reservations.py`：8 项 reservation 存储层测试。
 
-目前合计 36 项测试已写入竞技场，但**尚未在 Synapse 1.166.0 完整源码树和目标 PostgreSQL 环境运行**。这些数字表示测试用例数量，不表示通过数量。后续验证还需要补充 PostgreSQL 并发测试、上传失败/断连生命周期测试及完整回归。
+目前合计 42 项测试已写入竞技场，但**尚未在 Synapse 1.166.0 完整源码树和目标 PostgreSQL 环境运行**。这些数字表示测试用例数量，不表示通过数量。后续验证还需要补充 PostgreSQL 并发测试、上传失败/断连生命周期测试及完整回归。
 
 ## 7. 安全、兼容性和失败处理要求
 
