@@ -258,3 +258,23 @@ MediaStorage 将暂存文件提交到正式媒体路径
 ## 12. 许可与来源
 
 Synapse 上游文件保留其原有版权与许可声明。本补丁新增或修改的代码应以各文件头部的版权和许可信息为准。Synapse 上游采用 AGPL-3.0-or-later；使用、分发或发布修改版本时，应遵守适用的许可义务。
+
+## 13. 2026-12-07：HTTP 早期拒绝响应完善
+
+本次同步将生产环境已验证的 `patch_q/http/site.py` 热修复纳入本目录。此项变更仅修改 `synapse/http/site.py`，不改变上传准入、额度计算、数据库预留、媒体暂存或上传成功后的处理逻辑。
+
+在 `SynapseRequest._respond_with_error()` 中，早期拒绝发生于 Twisted 正常请求处理/响应初始化流程之前，因此不能依赖常规请求路径自动补齐响应头。本次修复明确设置：
+
+- `Server`：使用当前 Synapse Site 配置的服务器版本字符串。
+- `Date`：使用 Twisted 的 `datetimeToString()` 生成 HTTP 日期。
+- `Content-Type`：`application/json`。
+- `Content-Length`：按实际 JSON 响应体字节数计算。
+- `Connection: close`：对 HTTP/1.1 早期拒绝响应显式声明关闭连接。由于请求体可能尚未读取，不复用该连接处理后续请求。
+
+同时增加一条 INFO 级日志，记录请求序号、协议版本、HTTP 状态码、错误码和响应体字节数，便于确认早期拒绝路径确实执行并定位服务端响应行为。
+
+响应发送仍采用原有的 `write(error_response_bytes)` 后接 `loseConnection()`。**这里刻意不调用 `finish()`**：早期拒绝时请求体尚未消费，调用 Twisted 的正常完成/清理流程可能触发请求队列清理或解析器恢复，反而引入不必要的状态变化。
+
+这项修复的目标是让早期拒绝路径发出完整、明确的 HTTP JSON 响应，并改善服务端可观测性；它不保证所有客户端都会以相同方式呈现拒绝结果，也不改变客户端自身的上传 UI 行为。
+
+本次同步后的 `http/site.py` 与生产工作目录 `patch_q/http/site.py` 的 Git Blob SHA-256 一致。其他 17 个源码文件未作修改。
