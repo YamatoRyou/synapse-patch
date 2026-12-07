@@ -316,6 +316,61 @@ class SynapseRequest(Request):
         self.setResponseCode(synapse_error.code)
         error_response_bytes = json.dumps(synapse_error.error_dict(None)).encode()
 
+        # Preserve the legacy upload-quota notification log consumers.
+        # This is deliberately limited to the actual quota-specific error.
+        if (
+            synapse_error.code == 403
+            and synapse_error.errcode == Codes.USER_LIMIT_EXCEEDED
+            and synapse_error.msg == "Media upload limit exceeded"
+        ):
+            try:
+                user_id = getattr(self, "media_upload_admission_user_id", None)
+
+                if user_id is None:
+                    logger.error(
+                        "Quota rejection is missing its authenticated user ID: "
+                        "request_seq=%s",
+                        self.request_seq,
+                    )
+                else:
+                    request_id = self.get_request_id()
+
+                    # Admission can reject before render() creates self.logcontext.
+                    with LoggingContext(
+                        name=request_id,
+                        server_name=self.our_server_name,
+                    ):
+                        # P1: preserve the original SynapseError log shape and POST ID.
+                        logging.getLogger("synapse.http.server").info(
+                            "%s SynapseError: %s - %s",
+                            self,
+                            synapse_error.code,
+                            synapse_error.msg,
+                        )
+
+                        # P3: preserve the original access-log field layout and request line.
+                        self.synapse_site.access_logger.info(
+                            '%s - %s - {%s} Early rejected request: %sB %s "%s %s %s" "%s"',
+                            self.get_client_ip_if_available(),
+                            self.synapse_site.site_tag,
+                            user_id,
+                            len(error_response_bytes),
+                            synapse_error.code,
+                            self.get_method(),
+                            self.get_redacted_uri(),
+                            self.clientproto.decode("ascii", errors="replace"),
+                            get_request_user_agent(self, "-"),
+                        )
+            except Exception:
+                # Logging failure must never prevent the HTTP error response.
+                try:
+                    logger.exception(
+                        "Failed to emit legacy quota rejection logs: request_seq=%s",
+                        self.request_seq,
+                    )
+                except Exception:
+                    pass
+
         self.setHeader("Server", self.synapse_site.server_version_string)
         self.setHeader("Date", datetimeToString().decode("ascii"))
         self.setHeader("Content-Type", "application/json")
@@ -1036,6 +1091,8 @@ class SynapseProtocol(HTTPChannel):
 
         # Initialize the response protocol before any early admission rejection.
         # Do not call super().allHeadersReceived() here: it may send 100 Continue.
+        request.uri = self._path
+        request.method = self._command
         request.clientproto = self._version
 
         if self._upload_admission_state is not None:
@@ -1129,6 +1186,7 @@ class SynapseProtocol(HTTPChannel):
             request, query_args
         )
         user_id = requester.user.to_string()
+        request.media_upload_admission_user_id = user_id
 
         media_repository = self.factory.media_repository
         callbacks = media_repository.media_repository_callbacks
