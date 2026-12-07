@@ -37,7 +37,7 @@ from twisted.internet.defer import Deferred, ensureDeferred
 from twisted.internet.interfaces import IAddress
 from twisted.internet.protocol import Protocol
 from twisted.python.failure import Failure
-from twisted.web.http import HTTPChannel, parse_qs
+from twisted.web.http import HTTPChannel, datetimeToString, parse_qs
 from twisted.web.resource import IResource, Resource
 from twisted.web.server import Request
 
@@ -312,14 +312,32 @@ class SynapseRequest(Request):
             content.cleanup_if_unclaimed()
 
     def _respond_with_error(self, synapse_error: SynapseError) -> None:
-        """Send an error response and close the connection."""
+        """Send a complete early error response and close the connection."""
         self.setResponseCode(synapse_error.code)
         error_response_bytes = json.dumps(synapse_error.error_dict(None)).encode()
 
-        self.responseHeaders.setRawHeaders(b"Content-Type", [b"application/json"])
-        self.responseHeaders.setRawHeaders(
-            b"Content-Length", [f"{len(error_response_bytes)}"]
+        self.setHeader("Server", self.synapse_site.server_version_string)
+        self.setHeader("Date", datetimeToString().decode("ascii"))
+        self.setHeader("Content-Type", "application/json")
+        self.setHeader("Content-Length", str(len(error_response_bytes)))
+
+        # An early rejection leaves the request body unread. Do not reuse this
+        # HTTP/1.1 connection for another request.
+        if self.clientproto == b"HTTP/1.1":
+            self.setHeader("Connection", "close")
+
+        logger.info(
+            "Sending early HTTP error response: request_seq=%s protocol=%s "
+            "status=%s errcode=%s response_bytes=%s",
+            self.request_seq,
+            self.clientproto.decode("ascii", errors="replace"),
+            synapse_error.code,
+            getattr(synapse_error, "errcode", None),
+            len(error_response_bytes),
         )
+
+        # Do not call finish(): it would run Twisted's request cleanup while
+        # this request body has deliberately not been consumed.
         self.write(error_response_bytes)
         self.loseConnection()
 
