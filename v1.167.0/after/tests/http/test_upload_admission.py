@@ -597,6 +597,14 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
             self.hs.get_datastores().main.get_local_media(media_id)
         )
         self.assertEqual(media.media_length, 4)
+        reservation_state = self.get_success(
+            self.hs.get_datastores().main.db_pool.simple_select_one_onecol(
+                "local_media_upload_reservations",
+                {"reservation_id": reservation_id},
+                "state",
+            )
+        )
+        self.assertEqual(reservation_state, "committed")
 
     def test_async_put_upload_is_admitted_and_committed(self) -> None:
         media_id = "a" * 24
