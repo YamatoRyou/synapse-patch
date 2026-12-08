@@ -65,6 +65,7 @@ logger = logging.getLogger(__name__)
 UPLOAD_RESERVATION_TTL_MS = 60 * 60 * 1000
 UPLOAD_RESERVATION_RENEW_INTERVAL_MS = 5 * 60 * 1000
 
+
 def parse_query_args_for_upload_preflight(
     request_target: bytes,
 ) -> dict[bytes, list[bytes]]:
@@ -77,6 +78,7 @@ def parse_query_args_for_upload_preflight(
     if not separator:
         return {}
     return parse_qs(query, 1)
+
 
 class StagedUploadFile:
     """A request-body file staged on the same filesystem as the media store.
@@ -145,7 +147,12 @@ class StagedUploadFile:
         except FileNotFoundError:
             pass
         except OSError:
-            logger.warning("Unable to remove abandoned media upload staging file %s", self.path, exc_info=True)
+            logger.warning(
+                "Unable to remove abandoned media upload staging file %s",
+                self.path,
+                exc_info=True,
+            )
+
 
 _next_request_seq = 0
 
