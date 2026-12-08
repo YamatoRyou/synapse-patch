@@ -315,6 +315,15 @@ class SynapseRequest(Request):
                 reservation_id,
             )
 
+    def _finish_upload_request_lifecycle(self) -> None:
+        """Stop the reservation lease and release any uncommitted reservation."""
+        upload_request_finished = getattr(
+            self._channel, "_upload_request_finished", None
+        )
+        if upload_request_finished is not None:
+            upload_request_finished(self)
+        self._release_media_upload_reservation_background()
+
     def _cleanup_staged_upload(self) -> None:
         # Do not rely on request.content here: Twisted clears it during
         # Request.connectionLost(), before this subclass cleanup can run.
@@ -756,6 +765,9 @@ class SynapseRequest(Request):
             # if we've already sent the response, log it now; otherwise, we wait for the
             # response to be sent.
             if self.finish_time is not None:
+                # A disconnected request does not pass through finish(), so
+                # complete its upload reservation lifecycle here as well.
+                self._finish_upload_request_lifecycle()
                 self._finished_processing()
 
     def finish(self) -> None:
@@ -767,14 +779,9 @@ class SynapseRequest(Request):
         self.finish_time = time.time()
         # Keep the protocol-level reservation lease alive through media storage
         # and database settlement. Stop renewing only when request processing ends.
-        upload_request_finished = getattr(
-            self._channel, "_upload_request_finished", None
-        )
-        if upload_request_finished is not None:
-            upload_request_finished(self)
         # Also cover requests which passed admission but did not reach an upload
         # servlet (for example, a listener with a different resource tree).
-        self._release_media_upload_reservation_background()
+        self._finish_upload_request_lifecycle()
         Request.finish(self)
         if self._opentracing_span:
             self._opentracing_span.log_kv({"event": "response sent"})
