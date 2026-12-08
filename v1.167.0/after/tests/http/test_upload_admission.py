@@ -511,7 +511,9 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
         self.assertIn(b"HTTP/1.1 200", transport.value())
         self.assertTrue(transport.disconnecting)
 
-    def test_disconnect_during_staged_upload_commit_does_not_cancel_storage(self) -> None:
+    def test_disconnect_during_staged_upload_commit_does_not_cancel_storage(
+        self,
+    ) -> None:
         media_id = "b" * 24
         self.get_success(
             self.hs.get_datastores().main.store_local_media_id(
