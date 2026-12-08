@@ -643,8 +643,26 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
                 reservation_id = request.media_upload_reservation_id
                 self.assertIsNotNone(reservation_id)
                 assert reservation_id is not None
+                # Renewal performs an asynchronous database interaction. Advance
+                # one interval at a time and wait for each renewal to complete;
+                # a single large Clock.advance() would run the clock ahead of the
+                # database callback and can trigger the reservation expiry job.
+                for _ in range(11):
+                    with PreserveLoggingContext():
+                        self.reactor.advance(5 * 60)
+
+                    reservation = self.get_success(
+                        self.hs.get_datastores().main.db_pool.simple_select_one(
+                            "local_media_upload_reservations",
+                            {"reservation_id": reservation_id},
+                            ("state", "expires_ts"),
+                        )
+                    )
+                    self.assertEqual(reservation[0], "reserved")
+                    self.assertGreater(reservation[1], self.clock.time_msec())
+
                 with PreserveLoggingContext():
-                    self.reactor.advance(60 * 60 + 1)
+                    self.reactor.advance(6 * 60)
 
                 reservation = self.get_success(
                     self.hs.get_datastores().main.db_pool.simple_select_one(
