@@ -318,6 +318,54 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
         self.assertTrue(transport.disconnecting)
         self.assertFalse(os.path.exists(staged_path))
 
+    def test_disconnect_during_handler_failure_releases_reservation(self) -> None:
+        failure_gate = Deferred()
+
+        async def fail_after_disconnect(*args, **kwargs):
+            await failure_gate
+            raise RuntimeError("simulated failure after client disconnect")
+
+        self.hs.get_media_repository().create_or_update_content = (
+            fail_after_disconnect
+        )
+        protocol, _transport = self._connect()
+        protocol.dataReceived(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\\r\\n"
+            b"Connection: close\\r\\n"
+            b"Authorization: Bearer "
+            + self.access_token.encode("ascii")
+            + b"\\r\\n"
+            b"Content-Type: text/plain\\r\\n"
+            b"Content-Length: 4\\r\\n"
+            b"\\r\\n"
+        )
+        self.reactor.pump([0.01] * 100)
+        request = protocol.requests[-1]
+        reservation_id = request.media_upload_reservation_id
+        self.assertIsNotNone(reservation_id)
+
+        protocol.dataReceived(b"body")
+        self.reactor.pump([0.01] * 100)
+        self.assertTrue(request._is_processing)
+        staged_path = request._staged_upload_file.path
+
+        protocol.connectionLost(Failure(ConnectionDone()))
+        self.reactor.pump([0.01] * 100)
+        self.assertTrue(os.path.exists(staged_path))
+
+        failure_gate.callback(None)
+        self.reactor.pump([0.01] * 100)
+
+        self.assertFalse(os.path.exists(staged_path))
+        reservation_state = self.get_success(
+            self.hs.get_datastores().main.db_pool.simple_select_one_onecol(
+                "local_media_upload_reservations",
+                {"reservation_id": reservation_id},
+                "state",
+            )
+        )
+        self.assertEqual(reservation_state, "released")
+
     def test_zero_length_upload_completes_after_admission(self) -> None:
         protocol, transport = self._connect()
         protocol.dataReceived(
