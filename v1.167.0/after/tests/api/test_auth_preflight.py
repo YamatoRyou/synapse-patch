@@ -18,7 +18,7 @@ from twisted.trial import unittest
 from synapse.api.auth.base import BaseAuth
 from synapse.api.auth.internal import InternalAuth
 from synapse.api.auth.mas import MasDelegatedAuth
-from synapse.api.errors import InvalidClientTokenError
+from synapse.api.errors import AuthError, Codes, InvalidClientTokenError, UserLockedError
 from synapse.http.site import parse_query_args_for_upload_preflight
 
 
@@ -123,6 +123,88 @@ class TestUploadAuthPreflight(unittest.TestCase):
         )
         failure = self.failureResultOf(deferred)
         self.assertEqual(failure.type.__name__, "MissingClientTokenError")
+        self.assertIsNone(request.args)
+
+    def _run_internal_request_preflight(
+        self, requester, *, locked=False, expired=False
+    ):
+        auth = object.__new__(InternalAuth)
+        auth.store = Mock()
+        auth.store.get_user_locked_status = AsyncMock(return_value=locked)
+        auth._account_validity_handler = Mock()
+        auth._account_validity_handler.is_user_expired = AsyncMock(
+            return_value=expired
+        )
+        auth.get_appservice_user = AsyncMock(return_value=None)
+        auth.get_user_by_access_token_for_upload_preflight = AsyncMock(
+            return_value=requester
+        )
+
+        request = Mock()
+        request.args = None
+        request.requestHeaders.getRawHeaders.return_value = [b"Bearer token"]
+
+        deferred = ensureDeferred(
+            auth.get_user_by_req_for_upload_preflight(request, {})
+        )
+        return auth, request, deferred
+
+    def test_internal_preflight_rejects_locked_account(self):
+        requester = SimpleNamespace(
+            user=SimpleNamespace(to_string=lambda: "@alice:example.org"),
+            app_service_id=None,
+            is_guest=False,
+        )
+        auth, request, deferred = self._run_internal_request_preflight(
+            requester, locked=True
+        )
+
+        failure = self.failureResultOf(deferred)
+        self.assertIs(failure.type, UserLockedError)
+        auth._account_validity_handler.is_user_expired.assert_not_awaited()
+        self.assertIsNone(request.args)
+
+    def test_internal_preflight_rejects_expired_account(self):
+        requester = SimpleNamespace(
+            user=SimpleNamespace(to_string=lambda: "@alice:example.org"),
+            app_service_id=None,
+            is_guest=False,
+        )
+        auth, request, deferred = self._run_internal_request_preflight(
+            requester, expired=True
+        )
+
+        failure = self.failureResultOf(deferred)
+        self.assertIs(failure.type, AuthError)
+        self.assertEqual(failure.value.errcode, Codes.EXPIRED_ACCOUNT)
+        self.assertIsNone(request.args)
+
+    def test_internal_preflight_rejects_guest(self):
+        requester = SimpleNamespace(
+            user=SimpleNamespace(to_string=lambda: "@guest:example.org"),
+            app_service_id=None,
+            is_guest=True,
+        )
+        auth, request, deferred = self._run_internal_request_preflight(requester)
+
+        failure = self.failureResultOf(deferred)
+        self.assertIs(failure.type, AuthError)
+        self.assertEqual(failure.value.errcode, Codes.GUEST_ACCESS_FORBIDDEN)
+        self.assertIsNone(request.args)
+
+    def test_internal_preflight_preserves_appservice_account_exemptions(self):
+        requester = SimpleNamespace(
+            user=SimpleNamespace(to_string=lambda: "@puppet:example.org"),
+            app_service_id="appservice",
+            is_guest=False,
+        )
+        auth, request, deferred = self._run_internal_request_preflight(
+            requester, locked=True, expired=True
+        )
+
+        self.assertIs(self.successResultOf(deferred), requester)
+        auth.store.get_user_locked_status.assert_not_awaited()
+        auth._account_validity_handler.is_user_expired.assert_not_awaited()
         self.assertIsNone(request.args)
 
     def test_internal_preflight_does_not_mark_token_used(self):
