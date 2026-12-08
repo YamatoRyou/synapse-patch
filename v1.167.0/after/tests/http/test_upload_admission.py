@@ -10,7 +10,7 @@
 #
 
 import os
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from twisted.internet.address import IPv6Address
 from twisted.internet.defer import Deferred
@@ -510,6 +510,75 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
         self.reactor.advance(0.1)
         self.assertIn(b"HTTP/1.1 200", transport.value())
         self.assertTrue(transport.disconnecting)
+
+    def test_disconnect_during_staged_upload_commit_does_not_cancel_storage(self) -> None:
+        media_id = "b" * 24
+        self.get_success(
+            self.hs.get_datastores().main.store_local_media_id(
+                media_id,
+                self.clock.time_msec(),
+                UserID.from_string(self.user_id),
+            )
+        )
+
+        commit_started = Deferred()
+        commit_finished = Deferred()
+        commit_jobs = []
+
+        def defer_to_thread(_reactor, function, *args, **kwargs):
+            commit_jobs.append(lambda: function(*args, **kwargs))
+            commit_started.callback(None)
+            return commit_finished
+
+        with patch(
+            "synapse.media.media_storage.defer_to_thread",
+            side_effect=defer_to_thread,
+        ):
+            protocol, _transport = self._connect()
+            protocol.dataReceived(
+                b"PUT /_matrix/media/v3/upload/"
+                + self.hs.hostname.encode("ascii")
+                + b"/"
+                + media_id.encode("ascii")
+                + b" HTTP/1.1\\r\\n"
+                b"Connection: close\\r\\n"
+                b"Authorization: Bearer "
+                + self.access_token.encode("ascii")
+                + b"\\r\\n"
+                b"Content-Type: text/plain\\r\\n"
+                b"Content-Length: 4\\r\\n"
+                b"\\r\\n"
+            )
+            self.reactor.pump([0.01] * 100)
+            protocol.dataReceived(b"body")
+            self.reactor.pump([0.01] * 100)
+            self.get_success(commit_started)
+
+            request = protocol.requests[-1]
+            staged_upload = request._staged_upload_file
+            self.assertIsNotNone(staged_upload)
+            assert staged_upload is not None
+            self.assertFalse(request.is_render_cancellable)
+            self.assertTrue(staged_upload._claimed)
+            staged_path = staged_upload.path
+            self.assertTrue(os.path.exists(staged_path))
+
+            # A disconnected client must not cancel the upload while the
+            # storage thread still owns the staging file.
+            protocol.connectionLost(Failure(ConnectionDone()))
+            self.reactor.pump([0.01] * 100)
+            self.assertTrue(os.path.exists(staged_path))
+
+            self.assertEqual(len(commit_jobs), 1)
+            commit_jobs[0]()
+            commit_finished.callback(None)
+            self.reactor.pump([0.01] * 100)
+
+        self.assertFalse(os.path.exists(staged_path))
+        media = self.get_success(
+            self.hs.get_datastores().main.get_local_media(media_id)
+        )
+        self.assertEqual(media.media_length, 4)
 
     def test_async_put_upload_is_admitted_and_committed(self) -> None:
         media_id = "a" * 24
