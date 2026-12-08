@@ -216,10 +216,6 @@ class InternalAuth(BaseAuth):
         allow_expired: bool,
         mark_as_used: bool,
     ) -> Requester:
-        self,
-        token: str,
-        allow_expired: bool = False,
-    ) -> Requester:
         """Validate access token and get user_id from it
 
         Args:
