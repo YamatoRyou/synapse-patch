@@ -39,7 +39,6 @@ from synapse.storage.database import (
     LoggingDatabaseConnection,
     LoggingTransaction,
 )
-from synapse.storage.engines import PostgresEngine
 from synapse.types import JsonDict, UserID
 
 if TYPE_CHECKING:
@@ -462,7 +461,11 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
                 "user_id": user_id.to_string(),
                 "authenticated": authenticated,
             },
-     async def store_local_media(
+            desc="store_local_media_id",
+        )
+
+    @trace
+    async def store_local_media(
         self,
         media_id: str,
         media_type: str,
@@ -473,58 +476,26 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
         url_cache: str | None = None,
         sha256: str | None = None,
         quarantined_by: str | None = None,
-        reservation_id: str | None = None,
     ) -> None:
         if self.hs.config.media.enable_authenticated_media:
             authenticated = True
         else:
             authenticated = False
 
-        values = {
-            "media_id": media_id,
-            "media_type": media_type,
-            "created_ts": time_now_ms,
-            "upload_name": upload_name,
-            "media_length": media_length,
-            "user_id": user_id.to_string(),
-            "url_cache": url_cache,
-            "authenticated": authenticated,
-            "sha256": sha256,
-            "quarantined_by": quarantined_by,
-        }
-
-        if reservation_id is None:
-            await self.db_pool.simple_insert(
-                "local_media_repository", values, desc="store_local_media"
-            )
-            return
-
-        def store_local_media_with_reservation_txn(
-            txn: LoggingTransaction,
-        ) -> None:
-            self._lock_media_upload_quota_user_txn(txn, user_id.to_string())
-            columns = ", ".join(values)
-            placeholders = ", ".join("?" for _ in values)
-            txn.execute(
-                f"INSERT INTO local_media_repository ({columns}) "
-                f"VALUES ({placeholders})",
-                tuple(values.values()),
-            )
-            self._commit_local_media_upload_reservation_txn(
-                txn,
-                reservation_id,
-                user_id.to_string(),
-                media_id,
-                media_length,
-                self.clock.time_msec(),
-            )
-
-        await self.db_pool.runInteraction(
-            "store_local_media_with_reservation",
-            store_local_media_with_reservation_txn,
-        )
-
-,
+        await self.db_pool.simple_insert(
+            "local_media_repository",
+            {
+                "media_id": media_id,
+                "media_type": media_type,
+                "created_ts": time_now_ms,
+                "upload_name": upload_name,
+                "media_length": media_length,
+                "user_id": user_id.to_string(),
+                "url_cache": url_cache,
+                "authenticated": authenticated,
+                "sha256": sha256,
+                "quarantined_by": quarantined_by,
+            },
             desc="store_local_media",
         )
 
@@ -538,7 +509,6 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
         sha256: str,
         url_cache: str | None = None,
         quarantined_by: str | None = None,
-        reservation_id: str | None = None,
     ) -> None:
         updatevalues = {
             "media_type": media_type,
@@ -552,53 +522,13 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
         if quarantined_by is not None:
             updatevalues["quarantined_by"] = quarantined_by
 
-        # A media ID placeholder can be created well before its content is
-        # uploaded. Once an admitted upload fills it, the rolling quota window
-        # must start from the content upload, not the placeholder creation.
-        reservation_now_ms = self.clock.time_msec()
-        if reservation_id is not None:
-            updatevalues["created_ts"] = reservation_now_ms
-
-        if reservation_id is None:
-            await self.db_pool.simple_update_one(
-                "local_media_repository",
-                keyvalues={"media_id": media_id},
-                updatevalues=updatevalues,
-                desc="update_local_media",
-            )
-            return
-
-        def update_local_media_with_reservation_txn(
-            txn: LoggingTransaction,
-        ) -> None:
-            self._lock_media_upload_quota_user_txn(txn, user_id.to_string())
-            assignments = ", ".join(f"{column} = ?" for column in updatevalues)
-            parameters = list(updatevalues.values())
-            parameters.extend((media_id, user_id.to_string()))
-            txn.execute(
-                f"""
-                UPDATE local_media_repository
-                SET {assignments}
-                WHERE media_id = ? AND user_id = ?
-                """,
-                tuple(parameters),
-            )
-            if txn.rowcount != 1:
-                raise ValueError(
-                    "Local media row does not belong to the reservation user"
-                )
-            self._commit_local_media_upload_reservation_txn(
-                txn,
-                reservation_id,
-                user_id.to_string(),
-                media_id,
-                media_length,
-                reservation_now_ms,
-            )
-
-        await self.db_pool.runInteraction(
-            "update_local_media_with_reservation",
-            update_local_media_with_reservation_txn,
+        await self.db_pool.simple_update_one(
+            "local_media_repository",
+            keyvalues={
+                "media_id": media_id,
+            },
+            updatevalues=updatevalues,
+            desc="update_local_media",
         )
 
     async def mark_local_media_as_safe(self, media_id: str, safe: bool = True) -> None:
@@ -1099,277 +1029,6 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
             get_matching_media_txn,
             "local_media_repository",
             sha256,
-        )
-
-    def _lock_media_upload_quota_user_txn(
-        self, txn: LoggingTransaction, user_id: str
-    ) -> None:
-        """Serialize quota accounting and media registration for one local user.
-
-        PostgreSQL uses a row-level lock. SQLite has no SELECT FOR UPDATE, so a
-        no-op UPDATE acquires its write reservation before any quota reads.
-        """
-        if isinstance(self.db_pool.engine, PostgresEngine):
-            txn.execute(
-                "SELECT name FROM users WHERE name = ? FOR UPDATE",
-                (user_id,),
-            )
-            if txn.fetchone() is None:
-                raise ValueError(f"Unknown local media upload user: {user_id}")
-            return
-
-        txn.execute(
-            "UPDATE users SET name = name WHERE name = ?",
-            (user_id,),
-        )
-        if txn.rowcount != 1:
-            raise ValueError(f"Unknown local media upload user: {user_id}")
-
-    async def reserve_local_media_upload(
-        self,
-        reservation_id: str,
-        user_id: str,
-        media_bytes: int,
-        limits: Collection[tuple[int, int]],
-        now_ms: int,
-        expires_ts: int,
-    ) -> bool:
-        """Atomically reserve upload quota for a user across all configured windows.
-
-        Each limit is a (maximum_bytes, time_period_ms) pair. An empty collection
-        means there is no rolling quota limit, but the reservation is still
-        persisted so it can be accounted for if per-user limits are supplied by
-        a module callback.
-        """
-        normalized_limits = tuple(limits)
-        if (
-            not reservation_id
-            or not user_id
-            or media_bytes < 0
-            or expires_ts <= now_ms
-            or any(
-                max_bytes < 0 or period_ms <= 0
-                for max_bytes, period_ms in normalized_limits
-            )
-        ):
-            raise ValueError("Invalid local media upload reservation parameters")
-
-        def reserve_txn(txn: LoggingTransaction) -> bool:
-            self._lock_media_upload_quota_user_txn(txn, user_id)
-
-            txn.execute(
-                """
-                SELECT user_id, media_bytes, state, expires_ts
-                FROM local_media_upload_reservations
-                WHERE reservation_id = ?
-                """,
-                (reservation_id,),
-            )
-            existing = txn.fetchone()
-            if existing is not None:
-                return (
-                    existing[0] == user_id
-                    and existing[1] == media_bytes
-                    and existing[2] == "reserved"
-                    and existing[3] > now_ms
-                )
-
-            # Expired reservations stop counting immediately. Marking them
-            # released here also bounds stale rows for active users.
-            txn.execute(
-                """
-                UPDATE local_media_upload_reservations
-                SET state = 'released', finished_ts = ?
-                WHERE user_id = ?
-                    AND state = 'reserved'
-                    AND expires_ts <= ?
-                """,
-                (now_ms, user_id, now_ms),
-            )
-
-            for quota_bytes, time_period_ms in normalized_limits:
-                cutoff_ts = now_ms - time_period_ms
-                txn.execute(
-                    """
-                    SELECT COALESCE(SUM(media_length), 0)
-                    FROM local_media_repository
-                    WHERE user_id = ? AND created_ts > ?
-                    """,
-                    (user_id, cutoff_ts),
-                )
-                media_row = txn.fetchone()
-                used_media_bytes = int(media_row[0]) if media_row else 0
-
-                txn.execute(
-                    """
-                    SELECT COALESCE(SUM(media_bytes), 0)
-                    FROM local_media_upload_reservations
-                    WHERE user_id = ?
-                        AND state = 'reserved'
-                        AND expires_ts > ?
-                    """,
-                    (user_id, now_ms),
-                )
-                reservation_row = txn.fetchone()
-                reserved_bytes = (
-                    int(reservation_row[0]) if reservation_row else 0
-                )
-
-                if used_media_bytes + reserved_bytes + media_bytes > quota_bytes:
-                    return False
-
-            txn.execute(
-                """
-                INSERT INTO local_media_upload_reservations (
-                    reservation_id, user_id, media_bytes, created_ts,
-                    expires_ts, state
-                ) VALUES (?, ?, ?, ?, ?, 'reserved')
-                """,
-                (reservation_id, user_id, media_bytes, now_ms, expires_ts),
-            )
-            return True
-
-        return await self.db_pool.runInteraction(
-            "reserve_local_media_upload", reserve_txn
-        )
-
-    async def renew_local_media_upload_reservation(
-        self,
-        reservation_id: str,
-        user_id: str,
-        now_ms: int,
-        expires_ts: int,
-    ) -> bool:
-        """Extend a live reservation lease without reviving an expired one."""
-        if expires_ts <= now_ms:
-            raise ValueError("Reservation expiry must be in the future")
-
-        def renew_txn(txn: LoggingTransaction) -> bool:
-            txn.execute(
-                """
-                UPDATE local_media_upload_reservations
-                SET expires_ts = ?
-                WHERE reservation_id = ?
-                    AND user_id = ?
-                    AND state = 'reserved'
-                    AND expires_ts > ?
-                    AND expires_ts < ?
-                """,
-                (expires_ts, reservation_id, user_id, now_ms, expires_ts),
-            )
-            return txn.rowcount == 1
-
-        return await self.db_pool.runInteraction(
-            "renew_local_media_upload_reservation", renew_txn
-        )
-
-    async def release_local_media_upload_reservation(
-        self, reservation_id: str, user_id: str, now_ms: int
-    ) -> bool:
-        """Release a reservation. Repeated release is idempotent."""
-
-        def release_txn(txn: LoggingTransaction) -> bool:
-            txn.execute(
-                """
-                UPDATE local_media_upload_reservations
-                SET state = 'released', finished_ts = ?
-                WHERE reservation_id = ?
-                    AND user_id = ?
-                    AND state = 'reserved'
-                """,
-                (now_ms, reservation_id, user_id),
-            )
-            if txn.rowcount == 1:
-                return True
-
-            txn.execute(
-                """
-                SELECT state
-                FROM local_media_upload_reservations
-                WHERE reservation_id = ? AND user_id = ?
-                """,
-                (reservation_id, user_id),
-            )
-            row = txn.fetchone()
-            return row is not None and row[0] == "released"
-
-        return await self.db_pool.runInteraction(
-            "release_local_media_upload_reservation", release_txn
-        )
-
-    async def expire_local_media_upload_reservations(
-        self, now_ms: int, finished_retention_ms: int
-    ) -> int:
-        """Expire stale reservations and prune old terminal records."""
-        if finished_retention_ms < 0:
-            raise ValueError("finished_retention_ms must not be negative")
-
-        def expire_txn(txn: LoggingTransaction) -> int:
-            txn.execute(
-                """
-                UPDATE local_media_upload_reservations
-                SET state = 'released', finished_ts = ?
-                WHERE state = 'reserved' AND expires_ts <= ?
-                """,
-                (now_ms, now_ms),
-            )
-            expired = txn.rowcount
-            txn.execute(
-                """
-                DELETE FROM local_media_upload_reservations
-                WHERE state IN ('committed', 'released')
-                    AND finished_ts < ?
-                """,
-                (now_ms - finished_retention_ms,),
-            )
-            return expired
-
-        return await self.db_pool.runInteraction(
-            "expire_local_media_upload_reservations", expire_txn
-        )
-
-    def _commit_local_media_upload_reservation_txn(
-        self,
-        txn: LoggingTransaction,
-        reservation_id: str,
-        user_id: str,
-        media_id: str,
-        media_length: int,
-        now_ms: int,
-    ) -> None:
-        txn.execute(
-            """
-            UPDATE local_media_upload_reservations
-            SET state = 'committed', media_id = ?, finished_ts = ?
-            WHERE reservation_id = ?
-                AND user_id = ?
-                AND media_bytes = ?
-                AND state = 'reserved'
-                AND expires_ts > ?
-            """,
-            (media_id, now_ms, reservation_id, user_id, media_length, now_ms),
-        )
-        if txn.rowcount == 1:
-            return
-
-        txn.execute(
-            """
-            SELECT media_bytes, state, media_id
-            FROM local_media_upload_reservations
-            WHERE reservation_id = ? AND user_id = ?
-            """,
-            (reservation_id, user_id),
-        )
-        row = txn.fetchone()
-        if (
-            row is not None
-            and row[0] == media_length
-            and row[1] == "committed"
-            and row[2] == media_id
-        ):
-            return
-        raise ValueError(
-            "Upload reservation is not active or its byte count does not match"
         )
 
     async def get_media_uploaded_size_for_user(
