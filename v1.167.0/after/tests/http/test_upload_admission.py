@@ -587,6 +587,7 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
 
         reservation_id = None
         staged_path = None
+        commit_job_ran = False
 
         with patch(
             "synapse.media.media_storage.defer_to_thread",
@@ -647,13 +648,20 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
                 self.assertGreater(reservation[1], self.clock.time_msec())
 
                 self.assertEqual(len(commit_jobs), 1)
-                commit_jobs[0]()
-                commit_finished.callback(None)
+                commit_job_ran = True
+                try:
+                    commit_jobs[0]()
+                except Exception as e:
+                    commit_finished.errback(Failure(e))
+                    raise
+                else:
+                    commit_finished.callback(None)
                 self.reactor.pump([0.01] * 100)
             finally:
                 # Do not leave a storage Deferred or a staged file behind if an
                 # assertion fails before the simulated worker is completed.
-                if commit_jobs and not commit_finished.called:
+                if commit_jobs and not commit_job_ran and not commit_finished.called:
+                    commit_job_ran = True
                     try:
                         commit_jobs[0]()
                     except Exception as e:
