@@ -778,10 +778,12 @@ class SynapseRequest(Request):
         """
         self.finish_time = time.time()
         # Keep the protocol-level reservation lease alive through media storage
-        # and database settlement. Stop renewing only when request processing ends.
+        # and database settlement. If finish() is called from inside the request
+        # handler, processing() will end the lease in its finally block instead.
         # Also cover requests which passed admission but did not reach an upload
         # servlet (for example, a listener with a different resource tree).
-        self._finish_upload_request_lifecycle()
+        if not self._is_processing:
+            self._finish_upload_request_lifecycle()
         Request.finish(self)
         if self._opentracing_span:
             self._opentracing_span.log_kv({"event": "response sent"})
