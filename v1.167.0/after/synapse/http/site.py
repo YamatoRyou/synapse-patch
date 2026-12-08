@@ -738,6 +738,10 @@ class SynapseRequest(Request):
             self._processing_finished_time = time.time()
             self._is_processing = False
 
+            # The request owns staged uploads until the media repository claims
+            # them. Clean up any upload that was abandoned before that hand-off.
+            self._cleanup_staged_upload()
+
             if self._opentracing_span:
                 self._opentracing_span.log_kv({"event": "finished processing"})
 
