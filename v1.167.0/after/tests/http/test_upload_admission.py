@@ -283,14 +283,14 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
         self.hs.get_media_repository().create_or_update_content = fail_before_claim
         protocol, transport = self._connect()
         protocol.dataReceived(
-            b"POST /_matrix/media/v3/upload HTTP/1.1\\r\\n"
-            b"Connection: close\\r\\n"
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
             b"Authorization: Bearer "
             + self.access_token.encode("ascii")
-            + b"\\r\\n"
-            b"Content-Type: text/plain\\r\\n"
-            b"Content-Length: 4\\r\\n"
-            b"\\r\\n"
+            + b"\r\n"
+            b"Content-Type: text/plain\r\n"
+            b"Content-Length: 4\r\n"
+            b"\r\n"
         )
         self.reactor.pump([0.01] * 100)
 
