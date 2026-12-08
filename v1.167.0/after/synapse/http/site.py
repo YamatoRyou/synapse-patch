@@ -197,6 +197,9 @@ class SynapseRequest(Request):
         self.our_server_name = our_server_name
         self._max_request_body_size = max_request_body_size
         self._staged_upload_directory: str | None = None
+        # Keep an independent reference because Twisted clears request.content
+        # during Request.connectionLost(), before our cleanup hook may run.
+        self._staged_upload_file: StagedUploadFile | None = None
         self.media_upload_reservation_id: str | None = None
         self.media_upload_reservation_user_id: str | None = None
         self.media_upload_size_preflight_checked = False
@@ -258,7 +261,9 @@ class SynapseRequest(Request):
         """Use a media-store staging file for supported uploads, if available."""
         if self._staged_upload_directory is not None:
             try:
-                self.content = StagedUploadFile(self._staged_upload_directory)
+                staged_upload = StagedUploadFile(self._staged_upload_directory)
+                self.content = staged_upload
+                self._staged_upload_file = staged_upload
                 return
             except OSError:
                 logger.exception(
@@ -311,9 +316,12 @@ class SynapseRequest(Request):
             )
 
     def _cleanup_staged_upload(self) -> None:
-        content = getattr(self, "content", None)
-        if isinstance(content, StagedUploadFile):
-            content.cleanup_if_unclaimed()
+        # Do not rely on request.content here: Twisted clears it during
+        # Request.connectionLost(), before this subclass cleanup can run.
+        staged_upload = self._staged_upload_file
+        if staged_upload is not None:
+            staged_upload.cleanup_if_unclaimed()
+            self._staged_upload_file = None
 
     def _respond_with_error(self, synapse_error: SynapseError) -> None:
         """Send a complete early error response and close the connection."""
