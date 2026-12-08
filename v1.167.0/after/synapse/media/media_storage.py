@@ -204,22 +204,27 @@ class MediaStorage:
         request file into the final media file. The staging directory must be below
         the local media store so os.replace stays on the same filesystem.
         """
-        if self.local_provider is None:
-            staged_upload.cleanup()
-            raise RuntimeError("Staged uploads require a local media storage provider")
-
-        path = self._file_info_to_path(file_info)
-        media_filepath = os.path.join(self.local_media_directory, path)  # type: ignore[arg-type]
         committed = False
-
-        def commit_staged_file() -> None:
-            if not staged_upload.closed:
-                staged_upload.flush()
-                staged_upload.close()
-            os.makedirs(os.path.dirname(media_filepath), exist_ok=True)
-            os.replace(staged_upload.path, media_filepath)
+        media_filepath: str | None = None
 
         try:
+            if self.local_provider is None:
+                raise RuntimeError(
+                    "Staged uploads require a local media storage provider"
+                )
+
+            path = self._file_info_to_path(file_info)
+            media_filepath = os.path.join(
+                self.local_media_directory, path
+            )  # type: ignore[arg-type]
+
+            def commit_staged_file() -> None:
+                if not staged_upload.closed:
+                    staged_upload.flush()
+                    staged_upload.close()
+                os.makedirs(os.path.dirname(media_filepath), exist_ok=True)
+                os.replace(staged_upload.path, media_filepath)
+
             with start_active_span("committing staged upload to main media repo"):
                 await defer_to_thread(self.reactor, commit_staged_file)
             committed = True
@@ -240,7 +245,7 @@ class MediaStorage:
 
             return path
         except Exception:
-            if committed:
+            if committed and media_filepath is not None:
                 try:
                     os.remove(media_filepath)
                 except OSError:
