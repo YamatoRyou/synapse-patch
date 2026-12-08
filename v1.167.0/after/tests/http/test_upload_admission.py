@@ -32,7 +32,12 @@ class _UploadAdmissionTestCaseBase(HomeserverTestCase):
     """Shared homeserver and wire helpers for upload admission tests."""
 
     def make_homeserver(self, reactor: MemoryReactor, clock: Clock) -> HomeServer:
-        return self.setup_test_homeserver(homeserver_to_use=SynapseHomeServer)
+        config = self.default_config()
+        config["listeners"][0]["resources"] = [{"names": ["client"]}]
+        return self.setup_test_homeserver(
+            config=config,
+            homeserver_to_use=SynapseHomeServer,
+        )
 
     def _connect(self):
         self.hs.start_listening()
@@ -49,11 +54,20 @@ class _UploadAdmissionTestCaseBase(HomeserverTestCase):
         return protocol, transport
 
     def _assert_no_staged_body(self, request) -> None:
-        # Twisted creates a default content file for every Request, so checking
-        # hasattr(request, "content") does not tell us whether upload staging
-        # was enabled or whether body bytes were stored.
-        self.assertNotIsInstance(request.content, StagedUploadFile)
-        self.assertEqual(request.content.tell(), 0)
+        # Twisted clears request.content when the request is finished, so it
+        # cannot be used as the sole assertion after a wire-level response.
+        content = getattr(request, "content", None)
+        if content is not None:
+            self.assertNotIsInstance(content, StagedUploadFile)
+            self.assertEqual(content.tell(), 0)
+
+        # The staging directory is the authoritative check that no request
+        # body was written to a staged upload file.
+        staging_directory = os.path.join(
+            self.hs.config.media.media_store_path, ".incoming"
+        )
+        if os.path.isdir(staging_directory):
+            self.assertEqual(os.listdir(staging_directory), [])
 
 
 class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
