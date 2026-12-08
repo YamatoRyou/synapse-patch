@@ -1,6 +1,6 @@
 # before：Synapse 官方原始源码
 
-本目录保存 **Synapse 1.166.0 官方发布版本中、尚未应用本仓库补丁的原始源码**，作为 `after/` 补丁版本的对照基准。
+本目录保存 **Synapse 1.166.0 官方发布版本中、尚未应用本仓库补丁的原始源码**，作为同版本补丁目录的对照基准。
 
 ## 上游来源
 
@@ -10,19 +10,26 @@
 
 ## 归档文件
 
-本目录按上游仓库的目录结构保存以下三个文件：
+本目录按上游仓库的目录结构保存以下 10 个官方源码文件：
 
 | 本目录中的文件 | 上游仓库原始路径 |
 | --- | --- |
+| `synapse/api/auth/__init__.py` | `synapse/api/auth/__init__.py` |
+| `synapse/api/auth/base.py` | `synapse/api/auth/base.py` |
+| `synapse/api/auth/internal.py` | `synapse/api/auth/internal.py` |
+| `synapse/api/auth/mas.py` | `synapse/api/auth/mas.py` |
 | `synapse/http/site.py` | `synapse/http/site.py` |
 | `synapse/media/media_repository.py` | `synapse/media/media_repository.py` |
 | `synapse/media/media_storage.py` | `synapse/media/media_storage.py` |
+| `synapse/rest/media/upload_resource.py` | `synapse/rest/media/upload_resource.py` |
+| `synapse/storage/databases/main/media_repository.py` | `synapse/storage/databases/main/media_repository.py` |
+| `synapse/storage/schema/__init__.py` | `synapse/storage/schema/__init__.py` |
 
 ## 完整性与用途
 
-归档时，以上文件均从上游 `v1.166.0` Tag 对应的源码取得。写入本仓库后，又分别读取归档文件，并与上游对应文件的完整内容逐一比较；三份文件的内容均完全一致。
+以上文件均以 Synapse 上游 `v1.166.0` Tag 为唯一来源，归档内容保留上游原始实现，不包含本项目的补丁逻辑。文件清单对应 `after2/synapse/` 中实际涉及的上游源码文件；仅保留上游原本存在的文件。
 
-这里保存的是**未修改的上游基准文件**，不包含本项目的补丁逻辑。需要查看补丁后的实现，请对照同版本目录下的 `after/synapse/`。
+**本目录不收录补丁新增文件**，包括数据库迁移文件 `synapse/storage/schema/main/delta/96/01_http_upload_admission.py`，也不收录 `after2` 中新增的测试文件。它们不是上游 `v1.166.0` 的原始源码。
 
 本目录主要用于：
 
@@ -30,4 +37,4 @@
 - 使用 diff 工具审查具体修改；
 - 在后续 Synapse 版本升级时，确认补丁所依赖的上游代码变化。
 
-除本 README 外，请勿在此目录中放入补丁后的文件，以免混淆原始基准与修改版本。
+需要查看补丁后的实现，请对照同版本目录下的 `after2/synapse/`。本目录中的文件应始终保持为上游原始版本，不得用补丁后的文件覆盖。
