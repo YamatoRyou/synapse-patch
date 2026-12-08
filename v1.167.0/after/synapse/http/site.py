@@ -1446,14 +1446,23 @@ class SynapseProtocol(HTTPChannel):
         if call is not None and call.active():
             call.cancel()
 
+    def _should_renew_upload_reservation(self, request: SynapseRequest) -> bool:
+        if self._upload_admission_request is not request:
+            return False
+
+        if self._upload_admission_closed:
+            # Once the client disconnects, keep the lease only while the
+            # non-cancellable upload handler is still storing/settling media.
+            return (
+                self._upload_admission_state == "CLOSED" and request._is_processing
+            )
+
+        return self._upload_admission_state in ("GRANTED", "BODY_COMPLETE")
+
     def _renew_upload_reservation(
         self, request: SynapseRequest, reservation_id: str, user_id: str
     ) -> None:
-        if (
-            self._upload_admission_closed
-            or self._upload_admission_state not in ("GRANTED", "BODY_COMPLETE")
-            or self._upload_admission_request is not request
-        ):
+        if not self._should_renew_upload_reservation(request):
             return
 
         now_ms = self.factory.media_repository.clock.time_msec()
@@ -1481,11 +1490,7 @@ class SynapseProtocol(HTTPChannel):
         user_id: str,
         renewed: bool,
     ) -> None:
-        if (
-            self._upload_admission_closed
-            or self._upload_admission_state not in ("GRANTED", "BODY_COMPLETE")
-            or self._upload_admission_request is not request
-        ):
+        if not self._should_renew_upload_reservation(request):
             return
         if not renewed:
             self._abort_upload_after_reservation_loss()
@@ -1495,11 +1500,7 @@ class SynapseProtocol(HTTPChannel):
     def _upload_reservation_renewal_failed(
         self, request: SynapseRequest, failure: Failure
     ) -> None:
-        if (
-            self._upload_admission_closed
-            or self._upload_admission_state not in ("GRANTED", "BODY_COMPLETE")
-            or self._upload_admission_request is not request
-        ):
+        if not self._should_renew_upload_reservation(request):
             return None
         logger.error(
             "Failed to renew upload quota reservation",
@@ -1519,10 +1520,19 @@ class SynapseProtocol(HTTPChannel):
                 self.loseConnection()
 
     def connectionLost(self, reason: Failure) -> None:  # type: ignore[override]
+        request = self._upload_admission_request
+        keep_reservation_for_processing = (
+            request is not None
+            and request._is_processing
+            and self._upload_admission_state in ("GRANTED", "BODY_COMPLETE")
+        )
+
         self._upload_admission_closed = True
         self._upload_admission_state = "CLOSED"
-        self._upload_admission_request = None
-        self._cancel_upload_reservation_renewal()
+        if not keep_reservation_for_processing:
+            self._upload_admission_request = None
+            self._cancel_upload_reservation_renewal()
+
         deferred = self._upload_admission_deferred
         self._upload_admission_deferred = None
         if deferred is not None and not deferred.called:
