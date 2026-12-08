@@ -1366,8 +1366,16 @@ class SynapseProtocol(HTTPChannel):
         # Process bytes already buffered in the same dataReceived call before
         # allowing the transport to deliver additional body bytes.
         self.dataReceived(b"")
-        if self.transport is not None:
-            self.transport.resumeProducing()
+
+        # Processing buffered bytes can synchronously finish the request and
+        # close the connection. Do not resume a transport that is closing.
+        transport = self.transport
+        if (
+            transport is not None
+            and getattr(transport, "connected", True)
+            and not getattr(transport, "disconnecting", False)
+        ):
+            transport.resumeProducing()
 
     def allContentReceived(self) -> None:
         if self._upload_admission_state in ("PENDING", "REJECTED", "CLOSED"):
