@@ -571,6 +571,22 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
             self.reactor.pump([0.01] * 100)
             self.assertTrue(os.path.exists(staged_path))
 
+            # The request handler is non-cancellable and may still be storing
+            # media after the client disconnects. Its quota reservation must
+            # remain live until the database commit has completed.
+            reservation_id = request.media_upload_reservation_id
+            self.assertIsNotNone(reservation_id)
+            self.reactor.advance(60 * 60 + 1)
+            reservation = self.get_success(
+                self.hs.get_datastores().main.db_pool.simple_select_one(
+                    "local_media_upload_reservations",
+                    {"reservation_id": reservation_id},
+                    ("state", "expires_ts"),
+                )
+            )
+            self.assertEqual(reservation[0], "reserved")
+            self.assertGreater(reservation[1], self.clock.time_msec())
+
             self.assertEqual(len(commit_jobs), 1)
             commit_jobs[0]()
             commit_finished.callback(None)
