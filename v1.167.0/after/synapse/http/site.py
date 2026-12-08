@@ -23,9 +23,9 @@ import hashlib
 import json
 import logging
 import os
+import tempfile
 import time
 import uuid
-import tempfile
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Generator, Optional
 
@@ -33,17 +33,14 @@ import attr
 from zope.interface import implementer
 
 from twisted.internet.address import UNIXAddress
-from twisted.internet.defer import Deferred
 from twisted.internet.defer import Deferred, ensureDeferred
 from twisted.internet.interfaces import IAddress
 from twisted.internet.protocol import Protocol
 from twisted.python.failure import Failure
-from twisted.web.http import HTTPChannel
 from twisted.web.http import HTTPChannel, datetimeToString, parse_qs
 from twisted.web.resource import IResource, Resource
 from twisted.web.server import Request
 
-from synapse.api.errors import Codes, SynapseError
 from synapse.api.errors import Codes, SynapseError, UserLimitExceededError
 from synapse.config.server import ListenerConfig
 from synapse.http import get_request_user_agent, redact_uri
