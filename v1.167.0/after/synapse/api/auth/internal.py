@@ -203,6 +203,38 @@ class InternalAuth(BaseAuth):
             token, allow_expired=allow_expired, mark_as_used=True
         )
 
+    @cancellable
+    async def get_user_by_req_for_upload_preflight(
+        self, request: SynapseRequest, query_args: dict[bytes, list[bytes]]
+    ) -> Requester:
+        """Apply normal InternalAuth account restrictions before receiving an upload."""
+        requester = await super().get_user_by_req_for_upload_preflight(
+            request, query_args
+        )
+
+        # Match _wrapped_get_user_by_req(): appservice users are exempt from
+        # account-lock and account-validity checks, but not from guest restrictions.
+        if requester.app_service_id is None:
+            user_id = requester.user.to_string()
+            if await self.store.get_user_locked_status(user_id):
+                raise UserLockedError()
+
+            if await self._account_validity_handler.is_user_expired(user_id):
+                raise AuthError(
+                    403,
+                    "User account has expired",
+                    errcode=Codes.EXPIRED_ACCOUNT,
+                )
+
+        if requester.is_guest:
+            raise AuthError(
+                403,
+                "Guest access not allowed",
+                errcode=Codes.GUEST_ACCESS_FORBIDDEN,
+            )
+
+        return requester
+
     async def get_user_by_access_token_for_upload_preflight(
         self, token: str
     ) -> Requester:
