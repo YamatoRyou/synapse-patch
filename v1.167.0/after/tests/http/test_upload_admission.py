@@ -21,6 +21,7 @@ from twisted.python.failure import Failure
 from synapse.app.homeserver import SynapseHomeServer
 from synapse.config.repository import MediaUploadLimit
 from synapse.http.site import StagedUploadFile
+from synapse.logging.context import PreserveLoggingContext
 from synapse.server import HomeServer
 from synapse.types import UserID, create_requester
 from synapse.util.clock import Clock
@@ -584,66 +585,86 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
             commit_started.callback(None)
             return commit_finished
 
+        reservation_id = None
+        staged_path = None
+
         with patch(
             "synapse.media.media_storage.defer_to_thread",
             side_effect=defer_to_thread,
         ):
-            protocol, _transport = self._connect()
-            protocol.dataReceived(
-                b"PUT /_matrix/media/v3/upload/"
-                + self.hs.hostname.encode("ascii")
-                + b"/"
-                + media_id.encode("ascii")
-                + b" HTTP/1.1\r\n"
-                b"Connection: close\r\n"
-                b"Authorization: Bearer "
-                + self.access_token.encode("ascii")
-                + b"\r\n"
-                b"Content-Type: text/plain\r\n"
-                b"Content-Length: 4\r\n"
-                b"\r\n"
-            )
-            self.reactor.pump([0.01] * 100)
-            protocol.dataReceived(b"body")
-            self.reactor.pump([0.01] * 100)
-            self.get_success(commit_started)
-
-            request = protocol.requests[-1]
-            staged_upload = request._staged_upload_file
-            self.assertIsNotNone(staged_upload)
-            assert staged_upload is not None
-            self.assertFalse(request.is_render_cancellable)
-            self.assertTrue(staged_upload._claimed)
-            staged_path = staged_upload.path
-            self.assertTrue(os.path.exists(staged_path))
-
-            # A disconnected client must not cancel the upload while the
-            # storage thread still owns the staging file.
-            protocol.connectionLost(Failure(ConnectionDone()))
-            self.reactor.pump([0.01] * 100)
-            self.assertTrue(os.path.exists(staged_path))
-
-            # The request handler is non-cancellable and may still be storing
-            # media after the client disconnects. Its quota reservation must
-            # remain live until the database commit has completed.
-            reservation_id = request.media_upload_reservation_id
-            self.assertIsNotNone(reservation_id)
-            self.reactor.advance(60 * 60 + 1)
-            reservation = self.get_success(
-                self.hs.get_datastores().main.db_pool.simple_select_one(
-                    "local_media_upload_reservations",
-                    {"reservation_id": reservation_id},
-                    ("state", "expires_ts"),
+            try:
+                protocol, _transport = self._connect()
+                protocol.dataReceived(
+                    b"PUT /_matrix/media/v3/upload/"
+                    + self.hs.hostname.encode("ascii")
+                    + b"/"
+                    + media_id.encode("ascii")
+                    + b" HTTP/1.1\\r\\n"
+                    b"Connection: close\\r\\n"
+                    b"Authorization: Bearer "
+                    + self.access_token.encode("ascii")
+                    + b"\\r\\n"
+                    b"Content-Type: text/plain\\r\\n"
+                    b"Content-Length: 4\\r\\n"
+                    b"\\r\\n"
                 )
-            )
-            self.assertEqual(reservation[0], "reserved")
-            self.assertGreater(reservation[1], self.clock.time_msec())
+                self.reactor.pump([0.01] * 100)
+                protocol.dataReceived(b"body")
+                self.reactor.pump([0.01] * 100)
+                self.get_success(commit_started)
 
-            self.assertEqual(len(commit_jobs), 1)
-            commit_jobs[0]()
-            commit_finished.callback(None)
-            self.reactor.pump([0.01] * 100)
+                request = protocol.requests[-1]
+                staged_upload = request._staged_upload_file
+                self.assertIsNotNone(staged_upload)
+                assert staged_upload is not None
+                self.assertFalse(request.is_render_cancellable)
+                self.assertTrue(staged_upload._claimed)
+                staged_path = staged_upload.path
+                self.assertTrue(os.path.exists(staged_path))
 
+                # A disconnected client must not cancel the upload while the
+                # storage thread still owns the staging file.
+                protocol.connectionLost(Failure(ConnectionDone()))
+                self.reactor.pump([0.01] * 100)
+                self.assertTrue(os.path.exists(staged_path))
+
+                # Reactor callbacks must run outside the request's logcontext.
+                # Advancing the clock exercises multiple reservation renewals.
+                reservation_id = request.media_upload_reservation_id
+                self.assertIsNotNone(reservation_id)
+                assert reservation_id is not None
+                with PreserveLoggingContext():
+                    self.reactor.advance(60 * 60 + 1)
+
+                reservation = self.get_success(
+                    self.hs.get_datastores().main.db_pool.simple_select_one(
+                        "local_media_upload_reservations",
+                        {"reservation_id": reservation_id},
+                        ("state", "expires_ts"),
+                    )
+                )
+                self.assertEqual(reservation[0], "reserved")
+                self.assertGreater(reservation[1], self.clock.time_msec())
+
+                self.assertEqual(len(commit_jobs), 1)
+                commit_jobs[0]()
+                commit_finished.callback(None)
+                self.reactor.pump([0.01] * 100)
+            finally:
+                # Do not leave a storage Deferred or a staged file behind if an
+                # assertion fails before the simulated worker is completed.
+                if commit_jobs and not commit_finished.called:
+                    try:
+                        commit_jobs[0]()
+                    except Exception as e:
+                        commit_finished.errback(Failure(e))
+                    else:
+                        commit_finished.callback(None)
+                with PreserveLoggingContext():
+                    self.reactor.pump([0.01] * 100)
+
+        assert staged_path is not None
+        assert reservation_id is not None
         self.assertFalse(os.path.exists(staged_path))
         media = self.get_success(
             self.hs.get_datastores().main.get_local_media(media_id)
