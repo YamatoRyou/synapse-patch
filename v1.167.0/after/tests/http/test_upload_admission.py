@@ -330,14 +330,14 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
         )
         protocol, _transport = self._connect()
         protocol.dataReceived(
-            b"POST /_matrix/media/v3/upload HTTP/1.1\\r\\n"
-            b"Connection: close\\r\\n"
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
             b"Authorization: Bearer "
             + self.access_token.encode("ascii")
-            + b"\\r\\n"
-            b"Content-Type: text/plain\\r\\n"
-            b"Content-Length: 4\\r\\n"
-            b"\\r\\n"
+            + b"\r\n"
+            b"Content-Type: text/plain\r\n"
+            b"Content-Length: 4\r\n"
+            b"\r\n"
         )
         self.reactor.pump([0.01] * 100)
         request = protocol.requests[-1]
