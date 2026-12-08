@@ -205,7 +205,24 @@ class MediaRepository:
             key=lambda limit: limit.time_period_ms, reverse=True
         )
 
+        self.clock.looping_call(
+            self._start_expire_media_upload_reservations, Duration(minutes=5)
+        )
+
+
         self.media_repository_callbacks = hs.get_module_api_callbacks().media_repository
+
+    def _start_expire_media_upload_reservations(self) -> Deferred:
+        return self.hs.run_as_background_process(
+            "expire_media_upload_reservations",
+            self._expire_media_upload_reservations,
+        )
+
+    async def _expire_media_upload_reservations(self) -> None:
+        await self.store.expire_local_media_upload_reservations(
+            self.clock.time_msec(),
+            24 * 60 * 60 * 1000,
+        )
 
     def _start_update_recently_accessed(self) -> Deferred:
         return self.hs.run_as_background_process(
