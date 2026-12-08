@@ -214,16 +214,17 @@ class MediaStorage:
                 )
 
             path = self._file_info_to_path(file_info)
-            media_filepath = os.path.join(
+            target_filepath = os.path.join(
                 self.local_media_directory, path
             )  # type: ignore[arg-type]
+            media_filepath = target_filepath
 
             def commit_staged_file() -> None:
                 if not staged_upload.closed:
                     staged_upload.flush()
                     staged_upload.close()
-                os.makedirs(os.path.dirname(media_filepath), exist_ok=True)
-                os.replace(staged_upload.path, media_filepath)
+                os.makedirs(os.path.dirname(target_filepath), exist_ok=True)
+                os.replace(staged_upload.path, target_filepath)
 
             with start_active_span("committing staged upload to main media repo"):
                 await defer_to_thread(self.reactor, commit_staged_file)
@@ -232,7 +233,7 @@ class MediaStorage:
             with start_active_span("spam checking and writing to storage providers"):
                 spam_check = (
                     await self._spam_checker_module_callbacks.check_media_file_for_spam(
-                        ReadableFileWrapper(self.clock, media_filepath), file_info
+                        ReadableFileWrapper(self.clock, target_filepath), file_info
                     )
                 )
                 if spam_check != self._spam_checker_module_callbacks.NOT_SPAM:
