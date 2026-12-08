@@ -540,14 +540,14 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
                 + self.hs.hostname.encode("ascii")
                 + b"/"
                 + media_id.encode("ascii")
-                + b" HTTP/1.1\\r\\n"
-                b"Connection: close\\r\\n"
+                + b" HTTP/1.1\r\n"
+                b"Connection: close\r\n"
                 b"Authorization: Bearer "
                 + self.access_token.encode("ascii")
-                + b"\\r\\n"
-                b"Content-Type: text/plain\\r\\n"
-                b"Content-Length: 4\\r\\n"
-                b"\\r\\n"
+                + b"\r\n"
+                b"Content-Type: text/plain\r\n"
+                b"Content-Length: 4\r\n"
+                b"\r\n"
             )
             self.reactor.pump([0.01] * 100)
             protocol.dataReceived(b"body")
