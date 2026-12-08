@@ -9,9 +9,8 @@
 # License, or (at your option) any later version.
 #
 
-from unittest.mock import AsyncMock
-
 import os
+from unittest.mock import AsyncMock
 
 from twisted.internet.address import IPv6Address
 from twisted.internet.defer import Deferred
