@@ -620,12 +620,21 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
                 assert staged_upload is not None
                 self.assertFalse(request.is_render_cancellable)
                 self.assertTrue(staged_upload._claimed)
+                self.assertTrue(request._is_processing)
+                self.assertIsNotNone(request.logcontext)
                 staged_path = staged_upload.path
                 self.assertTrue(os.path.exists(staged_path))
 
                 # A disconnected client must not cancel the upload while the
                 # storage thread still owns the staging file.
                 protocol.connectionLost(Failure(ConnectionDone()))
+                self.assertTrue(request._is_processing)
+                self.assertIs(protocol._upload_admission_request, request)
+                self.assertEqual(protocol._upload_admission_state, "CLOSED")
+                renewal_call = protocol._upload_reservation_renewal_call
+                self.assertIsNotNone(renewal_call)
+                assert renewal_call is not None
+                self.assertTrue(renewal_call.active())
                 self.reactor.pump([0.01] * 100)
                 self.assertTrue(os.path.exists(staged_path))
 
