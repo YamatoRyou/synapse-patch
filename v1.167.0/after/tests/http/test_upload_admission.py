@@ -343,11 +343,15 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
         request = protocol.requests[-1]
         reservation_id = request.media_upload_reservation_id
         self.assertIsNotNone(reservation_id)
+        assert reservation_id is not None
 
         protocol.dataReceived(b"body")
         self.reactor.pump([0.01] * 100)
         self.assertTrue(request._is_processing)
-        staged_path = request._staged_upload_file.path
+        staged_upload = request._staged_upload_file
+        self.assertIsNotNone(staged_upload)
+        assert staged_upload is not None
+        staged_path = staged_upload.path
 
         protocol.connectionLost(Failure(ConnectionDone()))
         self.reactor.pump([0.01] * 100)
