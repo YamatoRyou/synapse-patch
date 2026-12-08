@@ -18,7 +18,12 @@ from twisted.trial import unittest
 from synapse.api.auth.base import BaseAuth
 from synapse.api.auth.internal import InternalAuth
 from synapse.api.auth.mas import MasDelegatedAuth
-from synapse.api.errors import AuthError, Codes, InvalidClientTokenError, UserLockedError
+from synapse.api.errors import (
+    AuthError,
+    Codes,
+    InvalidClientTokenError,
+    UserLockedError,
+)
 from synapse.http.site import parse_query_args_for_upload_preflight
 
 
