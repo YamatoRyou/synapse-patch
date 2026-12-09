@@ -474,14 +474,14 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
     def test_staging_file_is_removed_if_connection_lost_close_fails(self) -> None:
         protocol, _transport = self._connect()
         protocol.dataReceived(
-            b"POST /_matrix/media/v3/upload HTTP/1.1\\r\\n"
-            b"Connection: close\\r\\n"
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
+            b"Connection: close\r\n"
             b"Authorization: Bearer "
             + self.access_token.encode("ascii")
-            + b"\\r\\n"
-            b"Content-Type: text/plain\\r\\n"
-            b"Content-Length: 4\\r\\n"
-            b"\\r\\n"
+            + b"\r\n"
+            b"Content-Type: text/plain\r\n"
+            b"Content-Length: 4\r\n"
+            b"\r\n"
         )
         self.reactor.pump([0.01] * 100)
 
@@ -504,6 +504,8 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
 
         self.assertFalse(os.path.exists(staged_path))
         self.assertIsNone(request._staged_upload_file)
+        # The mocked close failure leaves the real descriptor open.
+        staged_upload._file.close()
 
     def test_disconnect_before_body_completion_releases_reservation(self) -> None:
         protocol, _transport = self._connect()
