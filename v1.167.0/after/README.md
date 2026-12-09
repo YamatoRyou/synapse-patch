@@ -153,6 +153,7 @@ MediaStorage 提交到正式媒体路径
 - **请求结束与 handler 完成解耦：** `finish()` 不会在 handler 仍处于 processing 时提前结束 reservation 生命周期；processing 收尾路径负责最终清理。
 - **断连期间后台存储不被提前取消：** 测试覆盖客户端断开后 staged upload commit 仍继续完成的情况。
 - **staged file 路径生成异常清理：** 路径生成及后续接管操作处于清理保护范围内，避免路径生成失败时遗留暂存文件。
+- **staging 文件关闭失败后的清理：** 请求断连时，即使缓冲文件 flush/close 抛出 `OSError`，仍独立尝试删除未接管的暂存文件；关闭和删除失败分别记录 warning。
 - **InternalAuth 预检安全检查：** 预检复用认证基类入口，并补齐锁定账户、过期账户和 guest 检查；appservice 的锁定/过期豁免保持不变，guest 仍被拒绝。
 - **reservation 与媒体登记原子提交：** 在同一个数据库事务中登记媒体元数据并提交 reservation。
 
@@ -160,12 +161,21 @@ MediaStorage 提交到正式媒体路径
 
 以下结果来自 Synapse v1.167.0 Docker 测试环境中的实际运行记录。
 
-### 8.1 完整测试套件
+### 8.1 源码编译
 
-执行完整源码编译和 Trial 测试：
+在本轮最终修复同步到测试目录后执行：
 
 ```text
 python3 -m compileall -q synapse tests
+```
+
+结果：通过。
+
+### 8.2 完整测试套件（此前记录，非本轮最终修复版本）
+
+此前在本轮最终 staging 文件关闭失败清理修复同步前，执行过完整 Trial 测试：
+
+```text
 trial tests
 
 Ran 5929 tests in 2057.347s
@@ -178,32 +188,35 @@ PASSED (skips=215, successes=5714)
 - 跳过：215
 - 失败：0
 - 用时：约 34 分 17 秒
-- `compileall`：通过
 
-### 8.2 定向回归测试
+**该全量测试记录不覆盖本轮最终的 `site.py` 和 `test_upload_admission.py` 修改，不能作为当前工作分支最终状态的全量测试通过证明。** 本轮没有为这次修复重新运行全量测试。
 
-覆盖认证预检、staged upload、媒体存储、HTTP upload admission 和 reservation storage 五组测试：
+### 8.3 最新定向回归测试
 
-```text
-Ran 177 tests in 39.850s
-PASSED (successes=177)
-```
-
-结果：177 项成功，0 失败，0 跳过。
-
-另有断连期间 staged upload commit 的单项测试通过：
+在本轮最终修复同步后，按以下顺序运行五组测试：
 
 ```text
-Ran 1 tests in 1.114s
-PASSED (successes=1)
+trial \
+  tests.api.test_auth_preflight \
+  tests.media.test_staged_upload \
+  tests.media.test_media_storage \
+  tests.http.test_upload_admission \
+  tests.storage.test_media_upload_reservations
+
+Ran 178 tests in 42.268s
+PASSED (successes=178)
 ```
 
-### 8.3 验证限制
+结果：178 项成功，0 失败，0 跳过。
 
-- 完整测试中的 215 项 skip 包含依赖 PostgreSQL 或特定运行条件的场景。因此，不能将本次结果表述为 PostgreSQL 专项测试全部通过。
+另行验证了整个 `UploadAdmissionAcceptedHTTPTestCase`（16 项）和此前出现 logcontext sentinel 错误的断连期间 staged upload commit 单项测试；两者均通过。四模块组合回归也通过（170 项）。早期一次五模块组合运行曾出现 1 项 logcontext sentinel 错误，但该单项独立运行、整个测试类、四模块组合及随后完整五模块组合均通过，未能稳定复现。
+
+### 8.4 验证限制
+
+- 此前完整测试中的 215 项 skip 包含依赖 PostgreSQL 或特定运行条件的场景。因此，不能将此前全量结果表述为 PostgreSQL 专项测试全部通过。
 - 官方 Synapse Docker 测试镜像未安装 Ruff，本次没有执行 Ruff 静态检查。
 - 测试日志证明了对应测试命令及结果，但日志本身没有打印 Git commit SHA；因此不应将日志描述成独立证明了某个 SHA 的构建产物。
-- 测试结果只代表上述 v1.167.0 Docker 测试环境和实际执行范围，不等于对所有部署环境、数据库后端或升级路径的覆盖保证。
+- 最新 178 项定向测试只代表上述 v1.167.0 Docker 测试环境和实际执行范围，不等于对所有部署环境、数据库后端或升级路径的覆盖保证。
 - 本 README 记录的是已提供的测试日志，不代表本次文档提交后重新运行了测试。
 
 ## 9. 与 v1.166.0 补丁的关系
