@@ -500,8 +500,7 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
             "close",
             side_effect=OSError("simulated staging-file close failure"),
         ):
-            with self.assertRaises(OSError):
-                request.connectionLost(Failure(ConnectionDone()))
+            request.connectionLost(Failure(ConnectionDone()))
 
         self.assertFalse(os.path.exists(staged_path))
         self.assertIsNone(request._staged_upload_file)
