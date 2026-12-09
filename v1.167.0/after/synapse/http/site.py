@@ -141,7 +141,17 @@ class StagedUploadFile:
             self.cleanup()
 
     def cleanup(self) -> None:
-        self.close()
+        # A failed buffered flush during close must not prevent us from trying
+        # to unlink the abandoned staging file.
+        try:
+            self.close()
+        except OSError:
+            logger.warning(
+                "Unable to close abandoned media upload staging file %s",
+                self.path,
+                exc_info=True,
+            )
+
         try:
             os.remove(self.path)
         except FileNotFoundError:
@@ -807,12 +817,16 @@ class SynapseRequest(Request):
         self.finish_time = time.time()
         if self.logcontext is None:
             self._release_media_upload_reservation_background()
-        Request.connectionLost(self, reason)
-
-        # If request processing has started, defer cleanup until its processing
-        # context exits. The upload handler may still be about to claim the file.
-        if not self._is_processing or self.logcontext is None:
-            self._cleanup_staged_upload()
+        try:
+            Request.connectionLost(self, reason)
+        finally:
+            # Twisted closes request.content inside Request.connectionLost().
+            # If flushing/closing the staged file raises, still run our cleanup
+            # using the independent reference retained on the request.
+            # If request processing has started, defer cleanup until its
+            # processing context exits: the upload handler may still claim it.
+            if not self._is_processing or self.logcontext is None:
+                self._cleanup_staged_upload()
 
         if self.logcontext is None:
             logger.info(
