@@ -51,12 +51,12 @@
 
 | 文件 | 覆盖重点 |
 | --- | --- |
-| `tests/api/test_auth_preflight.py` | 上传预检认证，包括 InternalAuth 账户状态检查及 appservice 豁免行为。 |
-| `tests/http/test_upload_admission.py` | HTTP 上传准入、拒绝响应、请求生命周期、reservation 续期和断连行为。 |
-| `tests/media/test_staged_upload.py` | staged upload 文件接管、提交失败和清理行为。 |
-| `tests/storage/test_media_upload_reservations.py` | reservation 的数据库状态、提交、释放和额度相关行为。 |
+| `synapse/tests/api/test_auth_preflight.py` | 上传预检认证，包括 InternalAuth 账户状态检查及 appservice 豁免行为。 |
+| `synapse/tests/http/test_upload_admission.py` | HTTP 上传准入、拒绝响应、请求生命周期、reservation 续期和断连行为。 |
+| `synapse/tests/media/test_staged_upload.py` | staged upload 文件接管、提交失败和清理行为。 |
+| `synapse/tests/storage/test_media_upload_reservations.py` | reservation 的数据库状态、提交、释放和额度相关行为。 |
 
-这些测试由本补丁项目新增或维护，不是上游 v1.167.0 原有测试文件。测试路径采用 Synapse 仓库根目录下的 `tests/` 布局。
+这些测试由本补丁项目新增或维护，不是上游 v1.167.0 原有测试文件。测试文件现统一放在 `synapse/tests/`，与补丁源码目录 `synapse/` 合并归档；测试运行时应从 Synapse 项目根目录按对应模块路径加载。
 
 ## 4. HTTP 预检与 reservation
 
@@ -198,11 +198,11 @@ ruff format --check .
 
 ```text
 trial \
-  tests.api.test_auth_preflight \
-  tests.media.test_staged_upload \
-  tests.media.test_media_storage \
-  tests.http.test_upload_admission \
-  tests.storage.test_media_upload_reservations
+  synapse.tests.api.test_auth_preflight \
+  synapse.tests.media.test_staged_upload \
+  synapse.tests.media.test_media_storage \
+  synapse.tests.http.test_upload_admission \
+  synapse.tests.storage.test_media_upload_reservations
 
 Ran 178 tests in 43.624s
 PASSED (successes=178)
