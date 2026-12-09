@@ -819,6 +819,13 @@ class SynapseRequest(Request):
             self._release_media_upload_reservation_background()
         try:
             Request.connectionLost(self, reason)
+        except OSError:
+            if self._staged_upload_file is None:
+                raise
+            # A buffered body-file flush can fail while Twisted closes
+            # request.content. The request is already disconnected; log the
+            # I/O failure but do not let it skip request lifecycle cleanup.
+            logger.exception("Failed to close staged upload after client disconnect")
         finally:
             # Twisted closes request.content inside Request.connectionLost().
             # If flushing/closing the staged file raises, still run our cleanup
