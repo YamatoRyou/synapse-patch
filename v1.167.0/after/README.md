@@ -182,6 +182,57 @@ Ran 5929 tests in 2057.347s
 PASSED (skips=215, successes=5714)
 ```
 
+该记录仅作为历史测试结果保留；它不覆盖当时尚未同步的最终 `site.py` 和 `test_upload_admission.py` 修改。
+
+### 8.3 Ruff 静态检查与格式化
+
+在 Synapse v1.167.0 Docker 测试环境中，使用 Ruff **0.14.6**（版本依据上游 `pyproject.toml` 的 dev dependency group）对完整 trial 源码树执行检查：
+
+```text
+ruff check --output-format=concise .
+All checks passed!
+```
+
+Ruff check 有 3 条既存 noqa 警告，位于上游文件 `synapse/types/state.py:40`、`synapse/app/__init__.py:33` 和 `synapse/config/key.py:403`；没有 lint errors。未为消除这些上游旧注释警告而修改无关文件。
+
+首次格式检查发现 7 个补丁涉及文件需要格式化。使用同一 Ruff 版本及上游项目配置格式化后，再次执行：
+
+```text
+ruff format --check .
+1035 files already formatted
+```
+
+随后重新执行全量测试。格式化操作发生在 NAS trial 工作副本；本 README 记录的测试结果对应该格式化后的 trial 树。
+
+### 8.4 最新完整测试套件（格式化后）
+
+在上述 Ruff 格式化完成后，从 Synapse 仓库根目录运行：
+
+```text
+trial tests
+
+Ran 5930 tests in 2055.478s
+PASSED (skips=215, successes=5715)
+```
+
+结果：
+- 测试总数：5,930
+- 成功：5,715
+- 跳过：215
+- 失败或错误：0
+- 用时：2,055.478 秒（约 34 分 15 秒）
+
+这是本轮最终 staged upload 清理修复和 Ruff 格式化后的全量测试结果。215 项 skip 包含 PostgreSQL 或其他特定运行条件相关测试；本次没有完成 PostgreSQL 专项测试覆盖，不能将其表述为 PostgreSQL 后端全量通过。
+
+此前在本轮最终 staging 文件关闭失败清理修复同步前，执行过完整 Trial 测试：
+
+```text
+trial tests
+
+Ran 5929 tests in 2057.347s
+PASSED (skips=215, successes=5714)
+```
+
 结果：
 - 测试总数：5,929
 - 成功：5,714
@@ -191,7 +242,7 @@ PASSED (skips=215, successes=5714)
 
 **该全量测试记录不覆盖本轮最终的 `site.py` 和 `test_upload_admission.py` 修改，不能作为当前工作分支最终状态的全量测试通过证明。** 本轮没有为这次修复重新运行全量测试。
 
-### 8.3 最新定向回归测试
+### 8.5 最新定向回归测试
 
 在本轮最终修复同步后，按以下顺序运行五组测试：
 
@@ -211,7 +262,7 @@ PASSED (successes=178)
 
 另行验证了整个 `UploadAdmissionAcceptedHTTPTestCase`（16 项）和此前出现 logcontext sentinel 错误的断连期间 staged upload commit 单项测试；两者均通过。四模块组合回归也通过（170 项）。早期一次五模块组合运行曾出现 1 项 logcontext sentinel 错误，但该单项独立运行、整个测试类、四模块组合及随后完整五模块组合均通过，未能稳定复现。
 
-### 8.4 验证限制
+### 8.6 验证限制
 
 - 此前完整测试中的 215 项 skip 包含依赖 PostgreSQL 或特定运行条件的场景。因此，不能将此前全量结果表述为 PostgreSQL 专项测试全部通过。
 - 官方 Synapse Docker 测试镜像未安装 Ruff，本次没有执行 Ruff 静态检查。
