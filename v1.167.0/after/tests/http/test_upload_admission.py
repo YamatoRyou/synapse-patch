@@ -318,9 +318,7 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
             await failure_gate
             raise RuntimeError("simulated failure after client disconnect")
 
-        self.hs.get_media_repository().create_or_update_content = (
-            fail_after_disconnect
-        )
+        self.hs.get_media_repository().create_or_update_content = fail_after_disconnect
         protocol, _transport = self._connect()
         protocol.dataReceived(
             b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"

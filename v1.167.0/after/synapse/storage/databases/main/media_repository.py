@@ -40,6 +40,7 @@ from synapse.storage.database import (
     LoggingTransaction,
 )
 from synapse.storage.engines import PostgresEngine
+from synapse.storage.engines._base import IsolationLevel
 from synapse.types import JsonDict, UserID
 
 if TYPE_CHECKING:
@@ -1227,7 +1228,9 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
             return True
 
         return await self.db_pool.runInteraction(
-            "reserve_local_media_upload", reserve_txn
+            "reserve_local_media_upload",
+            reserve_txn,
+            isolation_level=IsolationLevel.READ_COMMITTED,
         )
 
     async def renew_local_media_upload_reservation(
