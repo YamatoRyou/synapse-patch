@@ -1172,9 +1172,7 @@ class SynapseProtocol(HTTPChannel):
         self, request: SynapseRequest
     ) -> tuple[str, str]:
         """Authenticate and reserve quota without accepting any request body."""
-        transfer_encoding = request.requestHeaders.getRawHeaders(
-            b"Transfer-Encoding"
-        )
+        transfer_encoding = request.requestHeaders.getRawHeaders(b"Transfer-Encoding")
         if transfer_encoding:
             raise SynapseError(
                 400,
@@ -1182,9 +1180,7 @@ class SynapseProtocol(HTTPChannel):
                 errcode=Codes.UNKNOWN,
             )
 
-        content_length_headers = request.requestHeaders.getRawHeaders(
-            b"Content-Length"
-        )
+        content_length_headers = request.requestHeaders.getRawHeaders(b"Content-Length")
         if content_length_headers is None:
             raise SynapseError(
                 411,
@@ -1222,9 +1218,7 @@ class SynapseProtocol(HTTPChannel):
             or expect_headers[0].lower() != b"100-continue"
             or self._version != b"HTTP/1.1"
         ):
-            raise SynapseError(
-                417, "Unsupported Expect header", errcode=Codes.UNKNOWN
-            )
+            raise SynapseError(417, "Unsupported Expect header", errcode=Codes.UNKNOWN)
 
         query_args = parse_query_args_for_upload_preflight(self._path)
         requester = await self.factory.auth.get_user_by_req_for_upload_preflight(
@@ -1366,11 +1360,11 @@ class SynapseProtocol(HTTPChannel):
             and self._upload_admission_request is request
         ):
             self._schedule_upload_reservation_renewal(request, reservation_id, user_id)
-        self.factory.reactor.callLater(
-            0, self._resume_after_upload_admission, request
-        )
+        self.factory.reactor.callLater(0, self._resume_after_upload_admission, request)
 
-    def _upload_admission_failed(self, request: SynapseRequest, failure: Failure) -> None:
+    def _upload_admission_failed(
+        self, request: SynapseRequest, failure: Failure
+    ) -> None:
         if (
             self._upload_admission_closed
             or self._upload_admission_state != "PENDING"
@@ -1483,9 +1477,7 @@ class SynapseProtocol(HTTPChannel):
         if self._upload_admission_closed:
             # Once the client disconnects, keep the lease only while the
             # non-cancellable upload handler is still storing/settling media.
-            return (
-                self._upload_admission_state == "CLOSED" and request._is_processing
-            )
+            return self._upload_admission_state == "CLOSED" and request._is_processing
 
         return self._upload_admission_state in ("GRANTED", "BODY_COMPLETE")
 
@@ -1508,9 +1500,7 @@ class SynapseProtocol(HTTPChannel):
             lambda renewed: self._upload_reservation_renewed(
                 request, reservation_id, user_id, renewed
             ),
-            lambda failure: self._upload_reservation_renewal_failed(
-                request, failure
-            ),
+            lambda failure: self._upload_reservation_renewal_failed(request, failure),
         )
 
     def _upload_reservation_renewed(

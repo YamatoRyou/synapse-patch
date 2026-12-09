@@ -1210,9 +1210,7 @@ class MediaRepositoryStore(MediaRepositoryBackgroundUpdateStore):
                     (user_id, now_ms),
                 )
                 reservation_row = txn.fetchone()
-                reserved_bytes = (
-                    int(reservation_row[0]) if reservation_row else 0
-                )
+                reserved_bytes = int(reservation_row[0]) if reservation_row else 0
 
                 if used_media_bytes + reserved_bytes + media_bytes > quota_bytes:
                     return False

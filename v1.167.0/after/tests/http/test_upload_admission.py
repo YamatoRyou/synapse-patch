@@ -105,9 +105,7 @@ class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
 
     def test_missing_content_length_is_rejected_before_authentication(self) -> None:
         protocol, transport = self._send(
-            b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
-            b"Connection: close\r\n"
-            b"\r\n"
+            b"POST /_matrix/media/v3/upload HTTP/1.1\r\nConnection: close\r\n\r\n"
         )
 
         response = transport.value()
@@ -219,21 +217,19 @@ class UploadAdmissionHTTPTestCase(_UploadAdmissionTestCaseBase):
         self.assertNotIn(b"100 Continue", response)
         self._assert_no_staged_body(protocol.requests[-1])
 
-
     def test_single_file_limit_is_checked_before_authentication(self) -> None:
         too_large = self.hs.config.media.max_upload_size + 1
         protocol, transport = self._send(
             b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
             b"Connection: close\r\n"
-            b"Content-Length: "
-            + str(too_large).encode("ascii")
-            + b"\r\n\r\n"
+            b"Content-Length: " + str(too_large).encode("ascii") + b"\r\n\r\n"
         )
 
         response = transport.value()
         self.assertTrue(transport.disconnecting)
         self.assertTrue(response.startswith(b"HTTP/1.1 413 "))
         self._assert_no_staged_body(protocol.requests[-1])
+
 
 class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
     """An authenticated request is resumed only after the admission succeeds."""
@@ -268,9 +264,7 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
         protocol, transport = self._send(
             b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
             b"Connection: close\r\n"
-            b"Authorization: Bearer "
-            + self.access_token.encode("ascii")
-            + b"\r\n"
+            b"Authorization: Bearer " + self.access_token.encode("ascii") + b"\r\n"
             b"Content-Type: text/plain\r\n"
             b"Content-Length: 4\r\n"
             b"\r\n"
@@ -300,9 +294,7 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
         protocol.dataReceived(
             b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
             b"Connection: close\r\n"
-            b"Authorization: Bearer "
-            + self.access_token.encode("ascii")
-            + b"\r\n"
+            b"Authorization: Bearer " + self.access_token.encode("ascii") + b"\r\n"
             b"Content-Type: text/plain\r\n"
             b"Content-Length: 4\r\n"
             b"\r\n"
@@ -333,9 +325,7 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
         protocol.dataReceived(
             b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
             b"Connection: close\r\n"
-            b"Authorization: Bearer "
-            + self.access_token.encode("ascii")
-            + b"\r\n"
+            b"Authorization: Bearer " + self.access_token.encode("ascii") + b"\r\n"
             b"Content-Type: text/plain\r\n"
             b"Content-Length: 4\r\n"
             b"\r\n"
@@ -376,9 +366,7 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
         protocol.dataReceived(
             b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
             b"Connection: close\r\n"
-            b"Authorization: Bearer "
-            + self.access_token.encode("ascii")
-            + b"\r\n"
+            b"Authorization: Bearer " + self.access_token.encode("ascii") + b"\r\n"
             b"Content-Type: text/plain\r\n"
             b"Content-Length: 0\r\n"
             b"\r\n"
@@ -393,9 +381,7 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
         protocol, transport = self._connect()
         protocol.dataReceived(
             b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
-            b"Authorization: Bearer "
-            + self.access_token.encode("ascii")
-            + b"\r\n"
+            b"Authorization: Bearer " + self.access_token.encode("ascii") + b"\r\n"
             b"Content-Type: text/plain\r\n"
             b"Content-Length: 0\r\n"
             b"\r\n"
@@ -414,9 +400,7 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
         protocol.dataReceived(
             b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
             b"Connection: close\r\n"
-            b"Authorization: Bearer "
-            + self.access_token.encode("ascii")
-            + b"\r\n"
+            b"Authorization: Bearer " + self.access_token.encode("ascii") + b"\r\n"
             b"Content-Type: text/plain\r\n"
             b"Content-Length: 4\r\n"
             b"\r\n"
@@ -476,9 +460,7 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
         protocol.dataReceived(
             b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
             b"Connection: close\r\n"
-            b"Authorization: Bearer "
-            + self.access_token.encode("ascii")
-            + b"\r\n"
+            b"Authorization: Bearer " + self.access_token.encode("ascii") + b"\r\n"
             b"Content-Type: text/plain\r\n"
             b"Content-Length: 4\r\n"
             b"\r\n"
@@ -512,9 +494,7 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
         protocol.dataReceived(
             b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
             b"Connection: close\r\n"
-            b"Authorization: Bearer "
-            + self.access_token.encode("ascii")
-            + b"\r\n"
+            b"Authorization: Bearer " + self.access_token.encode("ascii") + b"\r\n"
             b"Content-Type: text/plain\r\n"
             b"Content-Length: 4\r\n"
             b"\r\n"
@@ -558,9 +538,7 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
         protocol.dataReceived(
             b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
             b"Connection: close\r\n"
-            b"Authorization: Bearer "
-            + self.access_token.encode("ascii")
-            + b"\r\n"
+            b"Authorization: Bearer " + self.access_token.encode("ascii") + b"\r\n"
             b"Content-Type: text/plain\r\n"
             b"Content-Length: 4\r\n"
             b"\r\n"
@@ -767,9 +745,7 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
             + media_id.encode("ascii")
             + b" HTTP/1.1\r\n"
             b"Connection: close\r\n"
-            b"Authorization: Bearer "
-            + self.access_token.encode("ascii")
-            + b"\r\n"
+            b"Authorization: Bearer " + self.access_token.encode("ascii") + b"\r\n"
             b"Content-Type: text/plain\r\n"
             b"Content-Length: 4\r\n"
             b"\r\n"
@@ -789,9 +765,7 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
             b"PUT /_matrix/media/v3/upload/other.example/"
             b"aaaaaaaaaaaaaaaaaaaaaaaa HTTP/1.1\r\n"
             b"Connection: close\r\n"
-            b"Authorization: Bearer "
-            + self.access_token.encode("ascii")
-            + b"\r\n"
+            b"Authorization: Bearer " + self.access_token.encode("ascii") + b"\r\n"
             b"Content-Length: 4\r\n"
             b"\r\n"
             b"body"
@@ -808,9 +782,7 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
             + self.hs.hostname.encode("ascii")
             + b"/aaaaaaaaaaaaaaaaaaaaaaaa HTTP/1.1\r\n"
             b"Connection: close\r\n"
-            b"Authorization: Bearer "
-            + self.access_token.encode("ascii")
-            + b"\r\n"
+            b"Authorization: Bearer " + self.access_token.encode("ascii") + b"\r\n"
             b"Content-Length: 4\r\n"
             b"\r\n"
             b"body"
@@ -827,9 +799,7 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
             b"POST /_matrix/media/v3/upload HTTP/1.1\r\n"
             b"Connection: close\r\n"
             b"Expect: 100-continue\r\n"
-            b"Authorization: Bearer "
-            + self.access_token.encode("ascii")
-            + b"\r\n"
+            b"Authorization: Bearer " + self.access_token.encode("ascii") + b"\r\n"
             b"Content-Type: text/plain\r\n"
             b"Content-Length: 4\r\n"
             b"\r\n"

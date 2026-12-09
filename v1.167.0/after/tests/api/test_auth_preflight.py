@@ -28,12 +28,8 @@ from synapse.http.site import parse_query_args_for_upload_preflight
 
 
 class _PreflightAuth:
-    get_user_by_req_for_upload_preflight = (
-        BaseAuth.get_user_by_req_for_upload_preflight
-    )
-    get_access_token_from_request = staticmethod(
-        BaseAuth.get_access_token_from_request
-    )
+    get_user_by_req_for_upload_preflight = BaseAuth.get_user_by_req_for_upload_preflight
+    get_access_token_from_request = staticmethod(BaseAuth.get_access_token_from_request)
 
     def __init__(self, appservice_requester=None):
         self.appservice_requester = appservice_requester
@@ -97,9 +93,7 @@ class TestUploadAuthPreflight(unittest.TestCase):
         request = self._request([b"Bearer user-token"])
 
         result = self.successResultOf(
-            ensureDeferred(
-                auth.get_user_by_req_for_upload_preflight(request, {})
-            )
+            ensureDeferred(auth.get_user_by_req_for_upload_preflight(request, {}))
         )
 
         self.assertEqual(result.user, "resolved-user")
@@ -137,9 +131,7 @@ class TestUploadAuthPreflight(unittest.TestCase):
         auth.store = Mock()
         auth.store.get_user_locked_status = AsyncMock(return_value=locked)
         auth._account_validity_handler = Mock()
-        auth._account_validity_handler.is_user_expired = AsyncMock(
-            return_value=expired
-        )
+        auth._account_validity_handler.is_user_expired = AsyncMock(return_value=expired)
         auth.get_appservice_user = AsyncMock(return_value=None)
         auth.get_user_by_access_token_for_upload_preflight = AsyncMock(
             return_value=requester
@@ -274,9 +266,7 @@ class TestUploadAuthPreflight(unittest.TestCase):
         )
         auth.store.mark_access_token_as_used = AsyncMock()
         auth._macaroon_generator = Mock()
-        auth._macaroon_generator.verify_guest_token.return_value = (
-            "@guest:example.org"
-        )
+        auth._macaroon_generator.verify_guest_token.return_value = "@guest:example.org"
 
         requester = self.successResultOf(
             ensureDeferred(

@@ -243,9 +243,7 @@ class MediaUploadReservationStoreTestCase(unittest.HomeserverTestCase):
         self.assertIsNone(row)
 
     def test_media_insert_and_reservation_commit_are_atomic(self) -> None:
-        self.assertTrue(
-            self._reserve("commit-success", 123, [])
-        )
+        self.assertTrue(self._reserve("commit-success", 123, []))
 
         self.get_success(
             self.store.store_local_media(
@@ -284,9 +282,7 @@ class MediaUploadReservationStoreTestCase(unittest.HomeserverTestCase):
             ValueError,
         )
 
-        media = self.get_success(
-            self.store.get_local_media("mismatched-media")
-        )
+        media = self.get_success(self.store.get_local_media("mismatched-media"))
         self.assertIsNone(media)
         state = self.get_success(
             self.store.db_pool.simple_select_one_onecol(
@@ -339,9 +335,7 @@ class MediaUploadReservationStoreTestCase(unittest.HomeserverTestCase):
         self.assertEqual(media.created_ts, now_ms)
         self.assertEqual(
             self.get_success(
-                self.store.get_media_uploaded_size_for_user(
-                    self.user_id, 86_400_000
-                )
+                self.store.get_media_uploaded_size_for_user(self.user_id, 86_400_000)
             ),
             64,
         )

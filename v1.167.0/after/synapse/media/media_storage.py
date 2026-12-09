@@ -214,9 +214,7 @@ class MediaStorage:
                 )
 
             path = self._file_info_to_path(file_info)
-            target_filepath = os.path.join(
-                self.local_media_directory, path
-            )  # type: ignore[arg-type]
+            target_filepath = os.path.join(self.local_media_directory, path)  # type: ignore[arg-type]
             media_filepath = target_filepath
 
             def commit_staged_file() -> None:
