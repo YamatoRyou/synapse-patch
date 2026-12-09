@@ -471,6 +471,41 @@ class UploadAdmissionAcceptedHTTPTestCase(_UploadAdmissionTestCaseBase):
         self.assertTrue(transport.value().startswith(b"HTTP/1.1 401 "))
         self._assert_no_staged_body(protocol.requests[-1])
 
+    def test_staging_file_is_removed_if_connection_lost_close_fails(self) -> None:
+        protocol, _transport = self._connect()
+        protocol.dataReceived(
+            b"POST /_matrix/media/v3/upload HTTP/1.1\\r\\n"
+            b"Connection: close\\r\\n"
+            b"Authorization: Bearer "
+            + self.access_token.encode("ascii")
+            + b"\\r\\n"
+            b"Content-Type: text/plain\\r\\n"
+            b"Content-Length: 4\\r\\n"
+            b"\\r\\n"
+        )
+        self.reactor.pump([0.01] * 100)
+
+        request = protocol.requests[-1]
+        staged_upload = request._staged_upload_file
+        self.assertIsInstance(staged_upload, StagedUploadFile)
+        assert staged_upload is not None
+        staged_path = staged_upload.path
+        self.assertTrue(os.path.exists(staged_path))
+
+        # Twisted closes request.content before our subclass cleanup hook.
+        # Simulate the buffered flush/close failure and ensure the independent
+        # staging-file reference still lets us remove the abandoned path.
+        with patch.object(
+            staged_upload,
+            "close",
+            side_effect=OSError("simulated staging-file close failure"),
+        ):
+            with self.assertRaises(OSError):
+                request.connectionLost(Failure(ConnectionDone()))
+
+        self.assertFalse(os.path.exists(staged_path))
+        self.assertIsNone(request._staged_upload_file)
+
     def test_disconnect_before_body_completion_releases_reservation(self) -> None:
         protocol, _transport = self._connect()
         protocol.dataReceived(
