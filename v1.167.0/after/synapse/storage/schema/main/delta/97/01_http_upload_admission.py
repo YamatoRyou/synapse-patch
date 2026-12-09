@@ -21,7 +21,7 @@ def run_create(txn: LoggingTransaction, database_engine: BaseDatabaseEngine) -> 
 
     txn.execute(
         """
-        CREATE TABLE local_media_upload_reservations (
+        CREATE TABLE IF NOT EXISTS local_media_upload_reservations (
             reservation_id TEXT NOT NULL PRIMARY KEY,
             user_id TEXT NOT NULL,
             media_bytes BIGINT NOT NULL CHECK (media_bytes >= 0),
@@ -38,7 +38,7 @@ def run_create(txn: LoggingTransaction, database_engine: BaseDatabaseEngine) -> 
 
     txn.execute(
         """
-        CREATE INDEX local_media_upload_reservations_user_idx
+        CREATE INDEX IF NOT EXISTS local_media_upload_reservations_user_idx
         ON local_media_upload_reservations (
             user_id, state, created_ts, expires_ts
         )
@@ -47,14 +47,14 @@ def run_create(txn: LoggingTransaction, database_engine: BaseDatabaseEngine) -> 
 
     txn.execute(
         """
-        CREATE INDEX local_media_upload_reservations_expiry_idx
+        CREATE INDEX IF NOT EXISTS local_media_upload_reservations_expiry_idx
         ON local_media_upload_reservations (state, expires_ts)
         """
     )
 
     txn.execute(
         """
-        CREATE INDEX local_media_upload_reservations_finished_idx
+        CREATE INDEX IF NOT EXISTS local_media_upload_reservations_finished_idx
         ON local_media_upload_reservations (state, finished_ts)
         """
     )
