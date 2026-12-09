@@ -156,14 +156,15 @@ MediaStorage 提交到正式媒体路径
 - **staging 文件关闭失败后的清理：** 请求断连时，即使缓冲文件 flush/close 抛出 `OSError`，仍独立尝试删除未接管的暂存文件；关闭和删除失败分别记录 warning。
 - **InternalAuth 预检安全检查：** 预检复用认证基类入口，并补齐锁定账户、过期账户和 guest 检查；appservice 的锁定/过期豁免保持不变，guest 仍被拒绝。
 - **reservation 与媒体登记原子提交：** 在同一个数据库事务中登记媒体元数据并提交 reservation。
+- **PostgreSQL 并发 reservation 快照修复：** PostgreSQL engine 默认使用 `REPEATABLE READ`。并发 reservation 事务在用户行锁上排队时，等待中的事务可能继续使用较早建立的事务快照，因而看不到前一个事务刚提交的 reservation。仅对 `reserve_local_media_upload()` 的 `runInteraction()` 显式指定 `IsolationLevel.READ_COMMITTED`，使锁等待后的后续 SQL 能读取已提交的 reservation；不改变 Synapse 全局默认隔离级别。
 
 ## 8. 测试与验证记录
 
-以下结果来自 Synapse v1.167.0 Docker 测试环境中的实际运行记录。
+以下结果来自 Synapse v1.167.0 Docker 测试环境中的实际运行记录。测试数据对应本轮最终补丁工作树；本次 README 更新本身不会重新运行测试。
 
 ### 8.1 源码编译
 
-在本轮最终修复同步到测试目录后执行：
+执行：
 
 ```text
 python3 -m compileall -q synapse tests
@@ -171,80 +172,29 @@ python3 -m compileall -q synapse tests
 
 结果：通过。
 
-### 8.2 完整测试套件（此前记录，非本轮最终修复版本）
+### 8.2 Ruff 静态检查与格式化
 
-此前在本轮最终 staging 文件关闭失败清理修复同步前，执行过完整 Trial 测试：
-
-```text
-trial tests
-
-Ran 5929 tests in 2057.347s
-PASSED (skips=215, successes=5714)
-```
-
-该记录仅作为历史测试结果保留；它不覆盖当时尚未同步的最终 `site.py` 和 `test_upload_admission.py` 修改。
-
-### 8.3 Ruff 静态检查与格式化
-
-在 Synapse v1.167.0 Docker 测试环境中，使用 Ruff **0.14.6**（版本依据上游 `pyproject.toml` 的 dev dependency group）对完整 trial 源码树执行检查：
+在 Synapse v1.167.0 测试工作树中使用 Ruff **0.14.6** 执行全项目检查：
 
 ```text
-ruff check --output-format=concise .
+ruff check .
 All checks passed!
 ```
 
-Ruff check 有 3 条既存 noqa 警告，位于上游文件 `synapse/types/state.py:40`、`synapse/app/__init__.py:33` 和 `synapse/config/key.py:403`；没有 lint errors。未为消除这些上游旧注释警告而修改无关文件。
+检查通过。输出中另有 3 条既存上游 `noqa` warnings，涉及 `synapse/types/state.py:40`、`synapse/app/__init__.py:33` 和 `synapse/config/key.py:403`；没有 lint errors，也没有为消除这些无关的上游警告而修改文件。
 
-首次格式检查发现 7 个补丁涉及文件需要格式化。使用同一 Ruff 版本及上游项目配置格式化后，再次执行：
+格式检查：
 
 ```text
 ruff format --check .
 1035 files already formatted
 ```
 
-随后重新执行全量测试。格式化操作发生在 NAS trial 工作副本；本 README 记录的测试结果对应该格式化后的 trial 树。
+结果：通过。Ruff 仅在临时测试环境中安装和运行，不要求生产环境或 NAS 主机安装 Ruff。
 
-### 8.4 最新完整测试套件（格式化后）
+### 8.3 五模块定向回归测试
 
-在上述 Ruff 格式化完成后，从 Synapse 仓库根目录运行：
-
-```text
-trial tests
-
-Ran 5930 tests in 2055.478s
-PASSED (skips=215, successes=5715)
-```
-
-结果：
-- 测试总数：5,930
-- 成功：5,715
-- 跳过：215
-- 失败或错误：0
-- 用时：2,055.478 秒（约 34 分 15 秒）
-
-这是本轮最终 staged upload 清理修复和 Ruff 格式化后的全量测试结果。215 项 skip 包含 PostgreSQL 或其他特定运行条件相关测试；本次没有完成 PostgreSQL 专项测试覆盖，不能将其表述为 PostgreSQL 后端全量通过。
-
-此前在本轮最终 staging 文件关闭失败清理修复同步前，执行过完整 Trial 测试：
-
-```text
-trial tests
-
-Ran 5929 tests in 2057.347s
-PASSED (skips=215, successes=5714)
-```
-
-结果：
-- 测试总数：5,929
-- 成功：5,714
-- 跳过：215
-- 失败：0
-- 用时：约 34 分 17 秒
-
-**该全量测试记录不覆盖本轮最终的 `site.py` 和 `test_upload_admission.py` 修改，不能作为当前工作分支最终状态的全量测试通过证明。** 本轮没有为这次修复重新运行全量测试。
-
-### 8.5 最新定向回归测试
-
-在本轮最终修复同步后，按以下顺序运行五组测试：
+最终五模块组合测试：
 
 ```text
 trial \
@@ -254,21 +204,58 @@ trial \
   tests.http.test_upload_admission \
   tests.storage.test_media_upload_reservations
 
-Ran 178 tests in 42.268s
+Ran 178 tests in 43.624s
 PASSED (successes=178)
 ```
 
-结果：178 项成功，0 失败，0 跳过。
+结果：
 
-另行验证了整个 `UploadAdmissionAcceptedHTTPTestCase`（16 项）和此前出现 logcontext sentinel 错误的断连期间 staged upload commit 单项测试；两者均通过。四模块组合回归也通过（170 项）。早期一次五模块组合运行曾出现 1 项 logcontext sentinel 错误，但该单项独立运行、整个测试类、四模块组合及随后完整五模块组合均通过，未能稳定复现。
+- 测试总数：178
+- 成功：178
+- 失败：0
+- 错误：0
+- 跳过：0
+- 用时：43.624 秒
 
-### 8.6 验证限制
+### 8.4 全量测试套件
 
-- 此前完整测试中的 215 项 skip 包含依赖 PostgreSQL 或特定运行条件的场景。因此，不能将此前全量结果表述为 PostgreSQL 专项测试全部通过。
-- 官方 Synapse Docker 测试镜像未安装 Ruff，本次没有执行 Ruff 静态检查。
-- 测试日志证明了对应测试命令及结果，但日志本身没有打印 Git commit SHA；因此不应将日志描述成独立证明了某个 SHA 的构建产物。
-- 最新 178 项定向测试只代表上述 v1.167.0 Docker 测试环境和实际执行范围，不等于对所有部署环境、数据库后端或升级路径的覆盖保证。
-- 本 README 记录的是已提供的测试日志，不代表本次文档提交后重新运行了测试。
+最终全量 Trial 测试：
+
+```text
+trial tests
+
+Ran 5930 tests in 2041.929s
+PASSED (skips=215, successes=5715)
+```
+
+结果：
+
+- 测试总数：5,930
+- 成功：5,715
+- 跳过：215
+- 失败或错误：0
+- 用时：2,041.929 秒（约 34 分 02 秒）
+- 进程退出码：0
+
+215 项跳过包含 PostgreSQL 专项测试及其他需要特定运行条件的测试。本次全量测试没有设置 `SYNAPSE_POSTGRES_HOST`，因此不能将该结果描述为 PostgreSQL 专项测试全部通过。
+
+### 8.5 PostgreSQL 并发 HTTP 验证
+
+另在独立 PostgreSQL 测试环境中，通过真实 HTTP 上传准入请求验证并发 reservation 行为。
+
+- 修复前：4 个并发的 512 MiB reservation 请求全部获准，额度占用可超过 1,536 MiB。
+- 修复后：4 个并发的 512 MiB 请求中，2 个获准、2 个收到 HTTP 403；断开前两个连接后，对应 reservation 均释放，暂存目录 `.incoming` 无残留。
+- 剩余额度为 50 MiB 时，两个并发的 32 MiB 请求中，一个获准（HTTP 200），另一个被拒绝（HTTP 403）。
+
+该验证覆盖了本次修复所针对的 PostgreSQL 并发快照问题，但不等同于 PostgreSQL 后端完整测试套件全部通过。
+
+### 8.6 验证范围与限制
+
+- 全量测试的 215 项 skip 未被计为成功；其中包括未配置 PostgreSQL 专项运行条件而跳过的测试。
+- PostgreSQL 并发 HTTP 验证是独立的实际请求验证，不应与 PostgreSQL 全量测试覆盖混为一谈。
+- Element Desktop 客户端测试不再作为本轮验收项目；此前观察到的客户端界面结果不作为本补丁所有客户端行为均已验证的依据。
+- 178 项定向测试、5,930 项全量测试及 Ruff 结果均来自本轮测试工作树的运行记录；README 更新后没有重新运行这些测试。
+- 测试结果说明的是已执行的命令和覆盖范围，不构成对所有部署环境、数据库后端或升级路径的保证。
 
 ## 9. 与 v1.166.0 补丁的关系
 
